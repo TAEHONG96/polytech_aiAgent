@@ -84,6 +84,13 @@
 .training-ticket-evaluation { padding-top: 1rem; border-top: 1px solid var(--line); }
 .training-details summary { cursor: pointer; color: #11596d; font-weight: 700; margin-bottom: .65rem; }
 .training-actions button { justify-self: stretch; }
+.training-action-result { display: grid; gap: .3rem; overflow-wrap: anywhere; }
+.training-action-result dl { display: grid; gap: .25rem; margin: .25rem 0; }
+.training-action-result dl div { padding-left: .5rem; border-left: 2px solid var(--line); }
+.training-action-result p { margin: 0; }
+.training-sop { max-width: 72ch; }
+.training-sop h2 { margin-top: 1.4rem; }
+.training-sop li + li { margin-top: .35rem; }
 
 @media (max-width: 560px) {
   .training-shell { width: calc(100% - 1rem); padding-top: 1rem; }
@@ -110,9 +117,8 @@
 .training-analysis-results li { margin-block: .45rem; }
 .training-timeline > summary { color: var(--ink); cursor: pointer; font-size: 17px; font-weight: 700; }
 .training-timeline[open] > summary { margin-bottom: .75rem; }
-.training-excerpt summary { color: #1d4ed8; cursor: pointer; font-weight: 650; }
-.training-excerpt summary span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--ink); font-weight: 400; margin: .4rem 0 .15rem; }
-.training-excerpt[open] summary span { display: none; }
+.training-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; color: var(--ink); }
 .training-handover-step, .training-work-segment { border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); padding: .85rem; margin-block: .8rem; }
 .training-handover-step h3, .training-work-segment h3 { margin-top: 0; }
 .training-layout .badge, .training-layout .priority { display: inline-flex; align-items: center; border-radius: 4px; padding: 2px 7px; font-size: 12px; font-weight: 700; white-space: nowrap; }

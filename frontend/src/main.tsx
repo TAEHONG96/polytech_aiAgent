@@ -1,11 +1,12 @@
 /// <reference types="vite/client" />
 
-import { StrictMode, useEffect, useState } from 'react'
+import { lazy, StrictMode, Suspense, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, ApiError, errorMessage, statuses } from './api'
 import type { Session, Severity, Status, Ticket, TicketPage } from './api'
 import { TrainingPage } from './training'
+import { CompanionContextProvider } from './companion/companion-context'
 import { AgentPage } from './agent'
 import { KnowledgeSearch, SopDetail, SopList } from './knowledge'
 import { HandoverDashboard, HandoverDetail } from './handover'
@@ -16,6 +17,7 @@ import './training.css'
 
 const priorities: Severity[] = ['P1', 'P2', 'P3', 'P4']
 const showDemoAccount = import.meta.env.VITE_PUBLIC_DEMO === 'true'
+const CompanionPet = lazy(() => import('./companion/CompanionPet'))
 const koreanDate = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short',
 })
@@ -77,7 +79,7 @@ function Login({ onLogin, path }: { onLogin: (session: Session) => void; path: s
           <div><dt>사용자명</dt><dd><code>demo</code></dd></div>
           <div><dt>비밀번호</dt><dd><code>local-demo-password</code></dd></div>
         </dl>
-        <p className="meta">공용 계정입니다. 시연에는 합성 데이터만 사용해 주세요.</p>
+        <p className="meta">공용 계정입니다. 시연에는 가상 데이터만 사용해 주세요.</p>
       </aside>}
       <ErrorNotice message={error} />
       {created && <p role="status">교육 계정이 만들어졌습니다. 새 계정으로 로그인하세요.</p>}
@@ -386,7 +388,7 @@ function App() {
 
   const trainee = session?.roles.includes('trainee')
   const trainingRun = /^\/simulation-runs\/[\da-f-]{36}(?=\/|$)/i.exec(path)?.[0]
-  if (session && trainee) return <div className="training-layout">
+  if (session && trainee) return <CompanionContextProvider path={path} enabled={session.corpus_training === true}><div className="training-layout">
     <a className="skip-link" href="#main-content">본문으로 이동</a>
     <aside className="training-sidebar">
       <div className="training-brand"><span aria-hidden="true">D</span><div>DCO Ticket Assistant<small>장애 대응 실습</small></div></div>
@@ -413,7 +415,8 @@ function App() {
         </section> : <TrainingPage key={path} path={path} session={session} />}
       </main>
     </div>
-  </div>
+    {session.corpus_training === true && <Suspense fallback={null}><CompanionPet key={session.user.id} session={session} /></Suspense>}
+  </div></CompanionContextProvider>
 
   return (
     <>

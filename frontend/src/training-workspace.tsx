@@ -3,8 +3,10 @@ import type { FormEvent } from 'react'
 import { ReportView } from './agent'
 import type { Run as Analysis } from './agent'
 import { api, ApiError, errorMessage, statuses } from './api'
-import type { Session, Status, Ticket } from './api'
+import type { Session, SimulationStatus, Status, Ticket } from './api'
 import { TicketOperations } from './ticket-operations'
+import { useCompanionPart } from './companion/companion-context'
+import { tutorTabId } from './companion/companion-tutor'
 import { TrainingEvaluation, TrainingHandover } from './training-evaluation'
 import { trainingSourceHref } from './training-source'
 import { Badge, Feedback, Priority, TicketStatus } from './ui'
@@ -24,7 +26,7 @@ type RunHost = {
 }
 const assetLabels: Record<string, string> = { memory: '메모리', storage: '스토리지' }
 const healthLabels: Record<string, string> = { degraded: '성능 저하', verification_pending: '재진단 필요', healthy: '정상' }
-type Run = { status: 'ACTIVE' | 'COMPLETED'; virtual_now: string; scenario: { key: string; version: string } }
+type Run = { status: SimulationStatus; virtual_now: string; scenario: { key: string; version: string } }
 type Slot = { id: string; crew_code: string; type: string; actor_type: string; starts_at: string; ends_at: string }
 type Incoming = { summary: string; tickets: { ticket_id: string }[] }
 type Incident = { id: string; ticket_key: string | null; summary: string; occurred_at: string; resolution: string; source_url: string }
@@ -35,7 +37,34 @@ type CatalogAction = {
 }
 type Activity = {
   action_id: string; action_code: string; kind: 'ACTION' | 'NOTE'; occurred_at: string
-  event_sequence: number; ticket_version: number; note: string | null; result: { message: string; health: string; error_code: string | null } | null
+  event_sequence: number; ticket_version: number; note: string | null; result: ActionResult | null
+}
+
+type ActionResult = {
+  message: string; health: string; error_code: string | null
+  diagnostic_status?: 'ISSUE_FOUND' | 'NO_ISSUE' | 'INCONCLUSIVE' | 'NOT_APPLICABLE'
+  observations?: { label: string; target?: string; window?: string; value: string | number | null; before?: string | number; unit?: string }[]
+  unconfirmed?: string[]
+}
+
+const actionDiagnosisLabels = { ISSUE_FOUND: '이상 확인', NO_ISSUE: '점검 범위 이상 없음', INCONCLUSIVE: '확인 불가' }
+
+function ActionResultDetails({ result }: { result: ActionResult }) {
+  const status = result.diagnostic_status
+  return <div className="training-action-result">
+    <p>{result.message}</p>
+    {result.observations?.length ? <dl>{result.observations.map((entry, index) => {
+      const measure = (value: number | string) => `${value}${entry.unit ?? ''}`
+      return <div key={index}>
+        <dt>{entry.label}{entry.target && ` · ${entry.target}`}</dt>
+        <dd>{entry.before !== undefined && `${measure(entry.before)} → `}{entry.value === null ? '미확인' : measure(entry.value)}
+          {entry.window && <small> · {entry.window}</small>}</dd>
+      </div>
+    })}</dl> : null}
+    {result.unconfirmed?.length ? <p><strong>미확인</strong> · {result.unconfirmed.join(', ')}</p> : null}
+    {result.error_code && <small>{status ? '확인된 오류 코드' : '당시 호스트 장애 코드'} <code>{result.error_code}</code></small>}
+    {!result.error_code && status && status !== 'NOT_APPLICABLE' && <small>{actionDiagnosisLabels[status]}</small>}
+  </div>
 }
 
 function useResource<T>(path: string, revision = 0) {
@@ -43,7 +72,9 @@ function useResource<T>(path: string, revision = 0) {
   const [error, setError] = useState('')
   useEffect(() => {
     const controller = new AbortController()
-    api<T>(path, { signal: controller.signal }).then(result => { setData(result); setError('') })
+    api<T>(path, { signal: controller.signal }).then(result => {
+      if (!controller.signal.aborted) { setData(result); setError('') }
+    })
       .catch(failure => { if (!controller.signal.aborted) setError(errorMessage(failure)) })
     return () => controller.abort()
   }, [path, revision])
@@ -66,6 +97,7 @@ function useSectionFocus(ready: boolean) {
 export function TrainingWorkspace({ runId, ticketId, session }: { runId: string; ticketId?: string; session: Session }) {
   const base = '/simulation-runs/' + runId
   const { data: run, error } = useResource<Run>(base)
+  useCompanionPart('run', { phase: error ? 'error' : run ? 'ready' : 'loading', status: run?.status, scenario: run?.scenario.key })
   return <>
     <nav className="training-nav training-breadcrumbs" aria-label="실습 탐색">
       {run && <a href={base + '/sops'}>SOP 목록</a>}{ticketId && <>
@@ -74,6 +106,7 @@ export function TrainingWorkspace({ runId, ticketId, session }: { runId: string;
     </>}</nav>
     {error && <p role="alert">{error}</p>}
     {!run && !error && <p role="status">실습을 불러오는 중입니다.</p>}
+    {run?.status === 'PAUSED' && <p className="notice">일시정지된 실습입니다. <a href="/simulation">내 실습에서 이어서 진행</a></p>}
     {run && (ticketId ? <TicketWorkspace base={base} ticketId={ticketId} run={run} session={session} />
       : <Overview base={base} run={run} session={session} />)}
   </>
@@ -90,13 +123,15 @@ function Overview({ base, run, session }: { base: string; run: Run; session: Ses
     (!search || [ticket.number, ticket.title, ticket.service].some(value => value.toLocaleLowerCase().includes(search))))
   const current = schedule.data?.slots[1]
   const completed = run.status === 'COMPLETED'
+  useCompanionPart('tickets', { phase: tickets.error ? 'error' : !tickets.data ? 'loading' : tickets.data.items.length ? 'ready' : 'empty' })
+  useCompanionPart('incoming', { phase: incoming.error ? 'error' : !incoming.data ? 'loading' : incoming.data.tickets.length ? 'ready' : 'empty' })
   useSectionFocus(true)
   return <>
     <div className="training-hero"><div>
       <p className="training-context">{run.scenario.key} · v{run.scenario.version}</p>
       <h1>{completed ? '완료된 데이터센터 근무' : '데이터센터 교대 근무'}</h1>
       <p>고정 실습 시각 {date(run.virtual_now)} KST{current && ` · ${current.crew_code}조 ${current.type === 'DAY' ? '주간' : '야간'}`}</p>
-    </div><span className="training-badge">{completed ? '완료 · 읽기 전용' : '진행 중'}</span></div>
+    </div><span className="training-badge">{completed ? '완료 · 읽기 전용' : run.status === 'PAUSED' ? '일시정지 · 읽기 전용' : '진행 중'}</span></div>
     <nav className="training-nav training-nav-sections" aria-label="실습 자료"><a href="#schedule">근무·인계</a><a href="#tickets">티켓</a>
       <a href="#knowledge">SOP·유사 장애</a><a href="#activity">행동 타임라인</a><a href="#outgoing">발신 인계</a>
       {completed && <a href="#evaluation">평가 결과</a>}</nav>
@@ -104,7 +139,7 @@ function Overview({ base, run, session }: { base: string; run: Run; session: Ses
     <section id="tickets" className="surface" tabIndex={-1}>
       <div className="training-heading"><h2>실습 티켓</h2></div>
       <div className="training-filters">
-        <label>티켓 검색<input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="티켓 번호, 제목, 영향 서비스" /></label>
+        <label>티켓 검색<input type="search" data-companion-anchor="ticket-search" value={query} onChange={event => setQuery(event.target.value)} placeholder="티켓 번호, 제목, 영향 서비스" /></label>
         <label>티켓 상태 필터<select value={status} onChange={event => setStatus(event.target.value)}>
           <option value="">전체</option>{Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
@@ -145,7 +180,7 @@ function Overview({ base, run, session }: { base: string; run: Run; session: Ses
     </div>
     <Knowledge base={base} session={session} />
     <RunTimeline base={base} titles={Object.fromEntries(tickets.data?.items.map(ticket => [ticket.id, ticket.title]) ?? [])} />
-    <TrainingHandover base={base} session={session} completed={completed} />
+    <TrainingHandover base={base} session={session} status={run.status} />
     {completed && <TrainingEvaluation base={base} />}
   </>
 }
@@ -156,15 +191,18 @@ function TicketWorkspace({ base, ticketId, run, session }: { base: string; ticke
   const ticket = useResource<TrainingTicket>(path, latestVersion)
   const hosts = useResource<{ items: RunHost[] }>(base + '/hosts', latestVersion)
   const incidents = useResource<{ incidents: Incident[]; host: { hostname: string; host_key: string } | null }>(path + '/host-incidents')
+  const host = hosts.data?.items.find(item => item.id === ticket.data?.scenario_host_id)
+  useCompanionPart('ticket', { phase: ticket.error ? 'error' : ticket.data ? 'ready' : 'loading', id: ticketId,
+    number: ticket.data?.number, status: ticket.data?.status, severity: ticket.data?.severity,
+    origin: ticket.data?.training_origin, kind: host?.state.asset_kind })
   useSectionFocus(!!ticket.data)
   if (ticket.error) return <p role="alert">{ticket.error}</p>
   if (!ticket.data) return <p role="status">티켓을 불러오는 중입니다.</p>
   const current = { ...ticket.data, version: Math.max(ticket.data.version, latestVersion) }
-  const host = hosts.data?.items.find(item => item.id === current.scenario_host_id)
   const asset = host?.state.asset_kind
   const health = host?.state.health
   const errorCode = host?.state.error_code
-  const readOnly = run.status === 'COMPLETED' || !!current.archived_at
+  const readOnly = run.status !== 'ACTIVE' || !!current.archived_at
   return <>
     <div className="training-hero"><div><p className="training-context"><code>{current.number}</code> · {origin[current.training_origin]}</p>
       <h1>{current.title}</h1><p>발생 {date(current.detected_at)} KST{incidents.data?.host && ` · ${incidents.data.host.hostname}`}</p></div>
@@ -331,23 +369,44 @@ function Knowledge({ base, ticketId, session, readOnly = false, initialQuery = '
   const [hits, setHits] = useState<Hit[]>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
+  const [submitted, setSubmitted] = useState<{ kind: 'sop' | 'case'; request: number }>()
+  const [tutorReceipt, setTutorReceipt] = useState<string>()
+  const [keywordSearch, setKeywordSearch] = useState(false)
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
+  useCompanionPart('search', submitted && { ...submitted, tutorReceipt,
+    phase: error ? 'error' : pending || !hits ? 'loading' : hits.length ? 'ready' : 'empty' })
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const input = new FormData(event.currentTarget)
     const kind = input.get('kind')
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    setSubmitted(previous => ({ kind: kind === 'SOP' ? 'sop' : 'case', request: (previous?.request ?? 0) + 1 }))
     setError('')
     setHits(undefined)
+    setTutorReceipt(undefined)
+    setKeywordSearch(false)
     setPending(true)
     try {
-      const response = await api<{ results: Hit[] }>(base + '/knowledge/search', {
-        method: 'POST', body: JSON.stringify({
+      const response = await api<{ results: Hit[]; tutor_receipt?: string; search_mode?: 'semantic' | 'keyword' }>(base + '/knowledge/search', {
+        method: 'POST', signal: controller.signal, body: JSON.stringify({
           query: input.get('query'), source_types: kind === 'SOP' ? ['SOP'] : ticketId ? ['TICKET', 'INCIDENT'] : ['TICKET'],
           ticket_id: ticketId,
+          tutor_tab_id: session.corpus_training && ticketId && kind === 'SOP' ? tutorTabId() : undefined,
         }),
       }, session.csrf_token)
-      setHits(response.results)
-    } catch (failure) { setError(errorMessage(failure)) }
-    finally { setPending(false) }
+      if (!controller.signal.aborted) {
+        setHits(response.results)
+        setTutorReceipt(response.tutor_receipt ?? undefined)
+        setKeywordSearch(response.search_mode === 'keyword')
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(errorMessage(failure))
+    } finally {
+      if (!controller.signal.aborted) setPending(false)
+    }
   }
   return <section id="knowledge" className="surface" tabIndex={-1}>
     <h2>SOP·유사 장애 검색</h2>
@@ -355,20 +414,18 @@ function Knowledge({ base, ticketId, session, readOnly = false, initialQuery = '
     <form onSubmit={search} className="training-search">
       <div><label htmlFor="training-source-kind">자료 유형</label>
         <select id="training-source-kind" name="kind"><option value="SOP">승인 SOP</option><option value="CASE">유사 장애</option></select></div>
-      <label>검색어<input name="query" maxLength={300} required defaultValue={initialQuery.replace(/\s+/g, ' ').trim().slice(0, 300)}
+      <label>검색어<input name="query" data-companion-anchor="sop-query" maxLength={300} required defaultValue={initialQuery.replace(/\s+/g, ' ').trim().slice(0, 300)}
         placeholder="예: 메모리 ECC 오류 재진단" /></label>
-      <button disabled={pending}>{pending ? '검색 중…' : '검색'}</button>
+      <button disabled={pending} data-companion-anchor="search-sop">{pending ? '검색 중…' : '검색'}</button>
     </form>
     {pending && <p role="status">검색 중입니다.</p>}
+    {keywordSearch && <p className="meta">Gemini 임베딩 연결이 지연되어 기존 자료에서 키워드로 검색했어요.</p>}
     {hits && (hits.length ? <><p role="status">검색 후보 {hits.length}건입니다. 판단에 사용하기 전에 실제 증상과 출처를 비교하세요.</p>
       <ul className="training-materials">{hits.map((hit, index) => (<li key={`${hit.source_id}-${index}`}>
       <a href={trainingSourceHref(hit.source_url)}>{hit.title}</a>
       {hit.section && <span> · {hit.section}</span>}
       {hit.page_number && <span> · {hit.page_number}쪽</span>}
-      <details className="training-excerpt">
-        <summary><span aria-hidden="true">{hit.content}</span>검색 구절 펼치기 / 접기</summary>
-        <p className="knowledge-text">{hit.content}</p>
-      </details>
+      {hit.content && <p className="training-excerpt">{hit.content}</p>}
       {hit.source_type === 'SOP' && ticketId && !readOnly &&
         <LearningControl path={base + '/tickets/' + ticketId} kind="SOP" sourceId={hit.source_id} session={session} />}
     </li>))}</ul></> : <p role="status">검색 결과가 없습니다. 오류 코드나 장비 이름으로 다시 찾아보세요.</p>)}
@@ -435,6 +492,11 @@ function TrainingAnalysis({ base, path, session, readOnly }: { base: string; pat
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const active = !!analysisId && (!analysis || ['queued', 'running'].includes(analysis.status))
+  const status = analysis?.run_id === analysisId ? analysis?.status : undefined
+  useCompanionPart('analysis', (analysisId || pending || error) ? {
+    id: analysisId ?? undefined,
+    phase: error || status === 'failed' ? 'error' : status === 'succeeded' && analysis?.result ? 'ready' : 'loading',
+  } : undefined)
   useEffect(() => {
     if (!analysisId) return
     const controller = new AbortController()
@@ -552,8 +614,7 @@ function VirtualActions({ path, version, readOnly, session, onVersion }: {
           onClick={() => void perform(action.action_code, action.parameters)}>{action.label}</button>}
         {completed ? <div role="status">
           <strong>{action.repeatable ? '최근 수행 결과' : '수행 완료'}</strong>
-          {completed.result && <><p>{completed.result.message}</p>
-            <small>장애 코드: {completed.result.error_code ?? '오류 없음'}</small></>}
+          {completed.result && <ActionResultDetails result={completed.result} />}
           {completed.note && <p className="knowledge-text">{completed.note}</p>}
         </div> : action.blocked_reason && <small>{action.blocked_reason}</small>}
       </li>
@@ -568,7 +629,7 @@ function VirtualActions({ path, version, readOnly, session, onVersion }: {
     <ol>{state?.activity.map(event => <li key={event.action_id}>
       <strong>{event.kind === 'NOTE' ? '자유 메모' : state.catalog.find(action => action.action_code === event.action_code)?.label ?? event.action_code}</strong>
       {' · '}{date(event.occurred_at)} KST · 기록 {event.event_sequence}
-      {event.result && <p>{event.result.message} · {event.result.error_code ?? '오류 없음'}</p>}
+      {event.result && <ActionResultDetails result={event.result} />}
       {event.note && <p className="knowledge-text">{event.note}</p>}
     </li>)}</ol>
   </section>

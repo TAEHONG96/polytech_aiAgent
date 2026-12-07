@@ -14,7 +14,7 @@ from starlette.datastructures import UploadFile
 from app.auth import CurrentUser, WriteUser
 from app.db import Database
 from app.http import ApiError
-from app.knowledge.documents import MAX_UPLOAD_BYTES, original_path, register_sop, remove_original
+from app.knowledge.documents import MAX_UPLOAD_BYTES, original_path, register_sop, remove_original, training_sop_text, training_sop_title
 from app.knowledge.embedding import MAX_QUERY_LENGTH, EmbeddingFailure, embedding_profile
 from app.knowledge.indexing import enqueue_sop, sync_ticket_index, ticket_is_indexable
 from app.knowledge.models import IndexJob, IndexStatus, SopDocument, SourceType
@@ -66,12 +66,13 @@ class SearchRequest(BaseModel):
 class SearchResponse(BaseModel):
     results: list[SearchResult]
     embedding_profile: str
+    search_mode: Literal["semantic", "keyword"] = "semantic"
 
 
 def _summary(document: SopDocument, job: IndexJob, run_id: UUID | None = None) -> SopSummary:
     prefix = f"/api/v1/simulation-runs/{run_id}" if run_id else "/api/v1"
     return SopSummary(
-        id=document.id, title=document.title, filename=document.filename,
+        id=document.id, title=training_sop_title(document.title) if run_id else document.title, filename=document.filename,
         content_type=document.content_type, size_bytes=document.size_bytes, status=job.status,
         error_code=job.error_code, error_message=job.error_message, attempts=job.attempts,
         indexed_profile=job.indexed_profile, created_at=document.created_at, updated_at=job.updated_at,
@@ -159,7 +160,10 @@ def read_sop(sop_id: UUID, db: Database, user: CurrentUser) -> SopDetail:
 
 def sop_detail(db: Session, sop_id: UUID, run_id: UUID | None = None) -> SopDetail:
     document, job = _document(db, sop_id, approved=run_id is not None)
-    return SopDetail(**_summary(document, job, run_id).model_dump(), extracted_text=document.extracted_text)
+    extracted = document.extracted_text
+    if run_id and extracted:
+        extracted = training_sop_text(extracted)
+    return SopDetail(**_summary(document, job, run_id).model_dump(), extracted_text=extracted)
 
 
 @router.get("/sops/{sop_id}/original")
@@ -228,17 +232,24 @@ def search(body: SearchRequest, db: Database, user: WriteUser) -> SearchResponse
 def run_search(db: Session, body: SearchRequest, *, run_id: UUID | None = None,
                target_id: UUID | None = None) -> SearchResponse:
     try:
-        profile = embedding_profile().fingerprint
+        profile = embedding_profile()
     except EmbeddingFailure as exc:
         raise ApiError(503, exc.code, str(exc)) from exc
     db.rollback()  # Release the authentication transaction before the worker request.
-    vector = worker_query_vector(body.query, profile)
+    try:
+        vector = worker_query_vector(body.query, profile.fingerprint)
+    except ApiError as exc:
+        if run_id is None or profile.provider != "gemini" or exc.code != "EMBEDDING_UNAVAILABLE":
+            raise
+        vector = None
     target = None
     if target_id is not None:
         from app.tickets import ticket_by_id
         target = ticket_by_id(db, target_id, run_id=run_id)
     results = search_index(
-        db, vector=vector, profile=profile, source_types=body.source_types, limit=body.limit,
-        min_score=calibrated_min_score(profile), run_id=run_id, target=target,
+        db, vector=vector, profile=profile.fingerprint, source_types=body.source_types, limit=body.limit,
+        min_score=calibrated_min_score(profile.fingerprint), run_id=run_id, target=target,
+        keyword_query=body.query if vector is None else None,
     )
-    return SearchResponse(results=results, embedding_profile=profile)
+    return SearchResponse(results=results, embedding_profile=profile.fingerprint,
+                          search_mode="keyword" if vector is None else "semantic")

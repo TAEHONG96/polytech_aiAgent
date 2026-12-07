@@ -252,7 +252,9 @@ def finalize_training(body: FinalizeInput, key: StartKey, db: Database, run: Fin
     data, content, items = final_sources(db, run, report)
     warnings = collect_warnings(db, run, content, items)
     now = utcnow()
-    snapshot = frozen_input(db, run, now, items, {str(item.ticket_id): item.next_action for item in content.open_items}, warnings)
+    scenario = db.get(Scenario, run.scenario_id)
+    snapshot = frozen_input(db, run, now, items, {str(item.ticket_id): item.next_action for item in content.open_items},
+                            warnings, scenario.config.get("guided_cases", {}))
     report.version += 1
     report.status = HandoverStatus.CONFIRMED
     report.confirmed_at, report.confirmed_by = now, run.user_id
@@ -263,7 +265,6 @@ def finalize_training(body: FinalizeInput, key: StartKey, db: Database, run: Fin
     result = {"run_id": str(run.id), "simulation_status": "COMPLETED", "report_status": "FINALIZED",
               "finalized_revision": report.version, "warnings": warnings,
               "evaluation": {"rules_status": "PENDING", "explanation_status": "NOT_STARTED"}}
-    scenario = db.get(Scenario, run.scenario_id)
     evaluation = SimulationEvaluation(
         simulation_run_id=run.id, handover_id=report.id, handover_revision=report.version,
         rule_version=scenario.config["evaluation_rule_version"], input_snapshot=snapshot,
