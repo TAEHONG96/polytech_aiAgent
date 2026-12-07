@@ -71,3 +71,7 @@ write_demo_settings "$demo_run"
 ```
 
 이 환경을 상속받은 Codex에서 `run_smoke_test(environment="production")`의 통과를 확인하고, `write_demo_settings 00000000-0000-4000-8000-000000000001`로 장애를 유도한다. 복원은 `write_demo_settings "$demo_run"`을 실행한 뒤 같은 MCP 도구로 확인한다. 시연 종료 시 `demo down --volumes --remove-orphans`로 해당 시연 자원을 정리한다.
+
+## Discord의 원격 테스트
+
+같은 Runner 상태 디렉터리에 연결할 때 권한이 설정된 로컬 Relay를 사용한다. Bot과 같은 상태 디렉터리를 공유하는 대신 Runner가 게시한 정제 결과를 읽게 한다. Windows 네이티브 브라우저 절차와 기존 Codex 프로젝트 등록은 그대로 사용할 수 있다. [Discord 설정, systemd 및 시연](discord-operations-runbook.md)

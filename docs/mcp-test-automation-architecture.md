@@ -31,3 +31,11 @@ Codex가 `python -m ops.mcp_server`를 시작하고 stdin/stdout으로 MCP 메�
 기존 Smoke 스펙은 health, 교육생 로그인, 목록, 티켓 상세, 승인 SOP 목록·원문과 브라우저 오류를 확인한다. 동일 origin에서 GET/HEAD와 로그인 POST만 허용한다. QA Smoke는 이 스펙을 실행하기 전에 격리 DB에 합성 계정·회차·SOP를 준비한다. 운영 Smoke 설정은 운영자가 지정한 합성 전용 계정·회차를 사용한다. 격리 회귀는 기본 업무·키로 UI, Phase 4, 합성 코퍼스, Phase 5로 나뉜다. 로그인 제한을 의도적으로 소진하는 시스템 스펙과 교육 실습 가입은 별도 QA 스택을 사용한다. 각 스위트는 새 Docker Compose 프로젝트와 볼륨을 사용하며 종료 시 해당 자원만 정리한다. Phase 5의 기존 Docker 제어는 호스트 Playwright가 수행한다. Chromium은 일회용 루프백 WebSocket으로 연결된 Playwright 이미지에서 실행하며 브라우저 컨테이너에 Docker 소켓을 전달하지 않는다.
 
 MCP와 알림에는 제한된 요약만 제공한다. 로컬 Playwright 원본과 QA Trace는 운영자 계정의 비공개 디렉터리에 보관한다. QA Trace에는 일회용 합성 세션 정보가 있을 수 있다. 운영 Smoke는 인증 브라우저의 Trace와 스크린샷을 끄고 별도 진단 화면만 캡처한다. SMTP는 STARTTLS 이후 발송하며, 동일 환경·스위트·실패 요약에 대한 성공 발송 또는 Dry Run은 1시간 동안 억제한다. 알림 전에 결과를 저장한다. 복구는 [dco-testing](../.agents/skills/dco-testing/SKILL.md)을 읽은 Codex가 관리자 요청으로 시작한다.
+
+## Discord 원격 운영
+
+Discord Bot은 Gateway에서 Slash Command와 버튼을 받고 Guild·Channel·User를 검사한다. Bot 계정의 MCP SDK 클라이언트는 권한이 설정된 Unix 소켓을 통해 Runner 계정의 기존 stdio 서버에 연결한다. 기존 Codex 프로젝트의 직접 stdio 연결과 Scheduler의 직접 CLI 실행도 유지한다. Relay는 TCP나 HTTP 포트를 열지 않는다. 각 호출은 새 MCP 세션을 사용하고 장기 테스트는 실행 ID로 조회한다.
+
+Runner는 별도 디렉터리에 정제 요약을 원자적으로 게시한다. Bot은 그 요약을 읽어 Discord 발송 상태를 별도로 기록한다. SMTP는 기존 Runner 경로에서 처리한다. Discord 전달 실패 후에도 테스트 결과와 SMTP 처리는 유지된다. 원본 Playwright 로그·Trace는 Runner 계정의 상태 디렉터리에 남는다.
+
+분석은 허용된 요약 필드만 임시 Codex 작업 공간으로 넘긴다. 분석기는 분류, 추정 원인과 권고 작업을 열거형 JSON으로 돌려주며 Bot은 고정 문구로 표시한다. 모델 출력과 QA 상태가 일치할 때만 복구 계획을 만들고, 요청자의 5분 단일 사용 승인으로 처리한다. QA 재실행과 등록된 합성 회차 오류 설정 복원만 허용한다. 재검증 통과를 복구 완료로 기록하고 계획·승인·실행·검증은 로컬 JSONL에 기록한다. [Discord 운영 런북](discord-operations-runbook.md)

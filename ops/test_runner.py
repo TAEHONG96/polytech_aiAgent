@@ -14,6 +14,8 @@ from uuid import uuid4
 
 from ops.config import PROFILES, ROOT, browser_env, state_dir
 from ops.notifier import notify
+from ops.discord_reports import FAILURES, publish
+from ops.qa_fault import INVALID_ROUND, locked, marker_id
 
 RUN_ID = re.compile(r"run-[0-9a-f]{32}")
 ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
@@ -38,6 +40,15 @@ def save(folder: Path, result: dict) -> None:
     pending.replace(folder / "result.json")
 
 
+def record_discord(result: dict) -> None:
+    if outbox := os.environ.get("DCO_DISCORD_OUTBOX"):
+        try:
+            publish(result, Path(outbox))
+            result["discord_notification"] = "available" if result["status"] in FAILURES else "not_required"
+        except (OSError, ValueError, KeyError, TypeError):
+            result["discord_notification"] = "failed_to_publish"
+
+
 def get_result(run_id: str) -> dict:
     if not RUN_ID.fullmatch(run_id):
         raise ValueError("Invalid run ID.")
@@ -59,6 +70,7 @@ def get_result(run_id: str) -> dict:
                 result.update(status="interrupted", ended_at=ended, duration_seconds=elapsed.total_seconds(),
                               error="Runner exited before saving a result. Inspect the private QA logs.",
                               notification="interrupted")
+                record_discord(result)
                 save(folder, result)
             elif result["notification"] == "pending":
                 result["notification"] = "interrupted"
@@ -148,10 +160,16 @@ def run_worker(run_id: str) -> None:
     mode, limit = PROFILES[result["test_type"], result["environment"]]
     began = time.monotonic()
     try:
+        env = browser_env() | {"DCO_TEST_STATE_DIR": str(state)}
+        if mode == "qa-smoke" and (directory := os.environ.get("DCO_QA_DEMO_DIR")):
+            with locked(Path(directory)) as marker:
+                if fault := marker_id(marker):
+                    result["qa_fault"] = fault
+                    env["DCO_QA_SMOKE_OVERRIDE"] = INVALID_ROUND
         with (folder / "run.log").open("ab") as log:
             child = subprocess.Popen(
                 ["bash", str(ROOT / "infra/playwright/run.sh"), mode, str(folder)],
-                cwd=ROOT, env=browser_env() | {"DCO_TEST_STATE_DIR": str(state)},
+                cwd=ROOT, env=env,
                 stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
             )
             try:
@@ -180,6 +198,9 @@ def run_worker(run_id: str) -> None:
         result.update(status="error", error="Could not launch the test runner or read its results.")
     result.update(ended_at=utc_now(), duration_seconds=round(time.monotonic() - began, 2))
     save(folder, result)
+    record_discord(result)
+    if "discord_notification" in result:
+        save(folder, result)
     if result["notification"] == "deferred" and result["status"] in {"failed", "timed_out", "error"}:
         return
     try:

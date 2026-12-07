@@ -32,6 +32,8 @@ RESULT = {
         "recheck": {"type": "boolean"},
         "recheck_of": {"type": ["string", "null"]},
         "notification": {"type": "string"},
+        "discord_notification": {"type": "string"},
+        "qa_fault": {"type": ["string", "null"], "pattern": "^[0-9a-f]{32}$"},
     },
 }
 

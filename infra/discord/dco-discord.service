@@ -1,0 +1,30 @@
+[Unit]
+Description=DCO Discord Gateway bot
+After=network-online.target dco-mcp-relay.service
+Wants=network-online.target dco-mcp-relay.service
+StartLimitIntervalSec=300
+StartLimitBurst=4
+
+[Service]
+User=dco-discord
+Group=dco-discord
+SupplementaryGroups=dco-mcp
+WorkingDirectory=/opt/dco-ticket-assistant
+StateDirectory=dco-discord
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/dco-discord
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/dco-ticket-assistant/.venv-ops/bin/python -m ops.discord_bot --env-file /var/lib/dco-discord/.config/dco-playwright/discord.env --socket /run/dco-mcp/playwright.sock --outbox /var/lib/dco-ops-shared/outbox --state /var/lib/dco-discord/state
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+InaccessiblePaths=-/run/docker.sock
+UMask=0077
+Restart=on-failure
+RestartSec=20s
+
+[Install]
+WantedBy=multi-user.target

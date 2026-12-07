@@ -284,8 +284,10 @@ test('승인 SOP와 과거 사고의 링크, 검색 및 고정 평가 근거는 
   }
   await page.goto(run + '#outgoing')
   await finalize(page)
-  await page.locator('#evaluation').getByRole('button', { name: memory, exact: true }).click()
-  await expect(page.locator('#evaluation').getByRole('link', { name: '[과거 장애]', exact: true }).first()).toHaveAttribute('href', pastPath)
+  const evaluation = page.locator('#evaluation')
+  await expect(evaluation.getByText('규칙 평가 준비됨')).toBeVisible({ timeout: 15_000 })
+  await evaluation.getByRole('button', { name: memory, exact: true }).click()
+  await expect(evaluation.getByRole('link', { name: '[과거 장애]', exact: true }).first()).toHaveAttribute('href', pastPath)
   control('approval', 'sop', sopId, 'no')
   try {
     control('approval', 'incident', past.id, 'no')

@@ -167,7 +167,7 @@ verify() {
     browser_specs=()
     browser smoke -e DCO_TEST_MODE=smoke -e "DCO_SMOKE_ORIGIN=$APP_ORIGIN" \
       -e DCO_SMOKE_USERNAME=synthetic-ops-smoke -e DCO_SMOKE_PASSWORD=synthetic-ops-smoke-password \
-      -e "DCO_SMOKE_RUN_ID=$smoke_run"
+      -e "DCO_SMOKE_RUN_ID=${DCO_QA_SMOKE_OVERRIDE:-$smoke_run}"
   elif [[ $profile == phase4 ]]; then
     # The system suite deliberately exhausts the login bucket near its end.
     browser_specs=(phase4.spec.ts)

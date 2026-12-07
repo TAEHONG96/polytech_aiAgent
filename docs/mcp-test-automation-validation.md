@@ -61,3 +61,26 @@ Codex 자연어 실패 조사에서 `dco-testing`을 적용해 첫 번째 실행
 2. [런북](mcp-test-automation-runbook.md)의 전용 루프백 회차 오류를 재현한다. 실패 결과, 진단 화면과 Dry Run을 보여 준다.
 3. 관리자 요청으로 `dco-testing`을 적용해 첫 실패 근거를 확인한다. 올바른 회차를 복원해 새 실행 ID가 통과하는 것을 보여 준다.
 4. CLI 예약 경로와 Codex 관리자 대응 경로를 각각 실행한다. 실제 Gemini·SMTP·운영 환경 검증 범위는 위 표와 구분해 설명한다.
+
+## Discord 원격 운영 검증
+
+Ubuntu에서 `discord.py 2.7.1`, MCP SDK 1.27.0과 Codex CLI 0.171.0을 사용했다. Discord Gateway에서 설정 채널을 확인하고 길드 명령 7개를 등록했다. 운영자가 실제 채널에서 `/status`를 실행하고 응답을 확인했다. 최초 표시된 실패는 2026-12-07의 의도된 격리 QA 장애다.
+
+| 경로 | 확인 결과 |
+| --- | --- |
+| Discord 전송과 권한 | Runner의 실패 요약을 실제 Discord API가 수락했다. 모의 상호작용에선 지정 사용자만 처리하고 다른 서버·채널·계정 및 DM을 거부했다. |
+| Bot과 MCP | Bot과 동일한 클라이언트에서 Unix Relay를 통과해 stdio `initialize`, `tools/list`, `tools/call`을 실행했다. 운영 회귀, 잘못된 ID와 동시 시작을 차단했다. 로컬 Relay 종료 뒤 다시 기동하여 재연결을 확인했다. |
+| 정상 Smoke | `run-7c885c56c5db489bb9eefb7c186858d7` 1개 통과. |
+| 의도된 오류 | 등록된 합성 회차 설정으로 `run-2c2953b4f3864afbbc24a38440e3cd03` 1개 실패. 티켓 목록 오류가 정제 요약으로 게시됐고 실제 Discord 발송 기록이 남았다. |
+| 실제 Codex | 임시 작업 공간과 읽기 전용 옵션의 실제 `codex exec`에서 `dco-testing` 내용을 사용해 `configuration_error`, `invalid_qa_round`, `restore_qa_smoke_config`의 구조화 결과를 확인했다. 정책에서 다른 작업, 다른 실행 ID, 임의 명령 필드를 거부했다. |
+| 관리자 승인 흐름 | 모의 Discord 승인에서 첫 계획을 거절해 QA 설정을 유지했다. 새 계획 `586934c42afe47f584ec87f784b52357`을 승인하고 실제 QA 설정 복원과 MCP 재검증을 수행했다. `run-53940bfb309f4d2cb35106403890f796`은 1개 통과했다. |
+| 자동화 단위 검증 | 기존 Runner 4개와 새 Discord 운영 8개가 통과했다. 승인 만료·재사용·대상 변경, 중복 복구, 거절·재검증 실패, 알림 장애·중복 억제, 정제 필드와 Slash Command 등록을 확인했다. |
+| Ubuntu 구성 | 실행 경로를 검증 호스트 경로로 바꾼 두 systemd 예제가 `systemd-analyze verify`를 통과했다. 운영 유닛 설치·활성화와 공개 Smoke 및 SMTP 실발송은 별도 확인이 필요하다. |
+
+실제 Discord `/analyze`의 첫 시도는 오류 응답으로 종료됐다. 명령 처리기에 실제 Codex·MCP를 연결한 재현을 통과한 뒤, 운영자가 실제 Discord에서 같은 요청을 다시 실행해 QA 설정 오류, 확인된 티켓 목록 실패, 격리 QA 설정 복원 제안을 확인했다. 신규 실제 Discord `/smoke`는 `run-a0f3788e03be400a9e3c3b446a57ee82`를 반환해 합성 회차 오류를 다시 재현했다.
+
+실제 Discord 승인 시연에서 `/analyze`, `/recover`, 승인 버튼을 사용했다. 계획 `c4746cd666284dfc9a4f9f0ee0c2eab7`의 원본 장애 ID는 `run-a0f3788e03be400a9e3c3b446a57ee82`다. 동일 원인의 알림은 `suppressed`로 기록됐다. 승인 뒤 합성 QA 스위치를 복원했고, 운영자가 Discord에서 재검증 ID `run-0d582211d19d4b21bd2716865957a4fb`를 확인했다. MCP 결과 1개 통과와 감사 기록 `verified: passed`를 대조했다. 이미 확인된 합성 회차 오류는 검증된 분류만 받도록 출력 스키마를 좁히고 Codex 출력 검증 실패 시 한 번 재시도한다.
+
+첫 전체 회귀 `run-dba08913dd874f778b95d5e4ff6f654f`는 41개 통과·1개 실패·1개 건너뜀이었다. 실패 Trace에서 규칙 평가가 아직 대기 중인 상태를 확인했다. 승인 철회 스펙에 규칙 평가 준비 상태 확인을 추가하고 기존 사고 근거 URL과 철회 조건은 유지했다. Scheduler CLI에서는 동일 실패의 Discord 게시 기록과 SMTP Dry Run, 1회 재검증을 함께 확인했다.
+
+최종 Discord MCP Client 회귀 `run-369f9a7c460c4443af63739a6d0d4ed3`는 **42개 통과, 실패 0개, 건너뜀 1개**로 종료됐다. 별도 기존 Codex stdio Client에서 실제 Discord 복구 실행을 조회해 1개 통과를 확인했다.

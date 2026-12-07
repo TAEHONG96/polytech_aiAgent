@@ -10,15 +10,25 @@ from pathlib import Path
 DEDUP_SECONDS = 3600
 
 
+def fingerprint(result: dict) -> str:
+    fields = [result["environment"], result["test_type"], result["status"], result["error"]]
+    fields += sorted(f'{test["name"]}: {test["error"]}' for test in result["failed_tests"])
+    return hashlib.sha256("\n".join(fields).encode()).hexdigest()
+
+
+def recently_sent(marker: Path) -> bool:
+    try:
+        return time.time() - marker.stat().st_mtime < DEDUP_SECONDS
+    except FileNotFoundError:
+        return False
+
+
 def notify(result: dict, state: Path, *, retry: bool) -> str:
     mode = os.environ.get("ALERT_ENABLED", "false").lower()
     if mode not in {"true", "dry-run"}:
         return "disabled"
-    fingerprint = [result["environment"], result["test_type"], result["status"], result["error"]]
-    fingerprint += sorted(f'{test["name"]}: {test["error"]}' for test in result["failed_tests"])
-    digest = hashlib.sha256("\n".join(fingerprint).encode()).hexdigest()
-    marker = state / ("alert-" + digest)
-    if marker.exists() and time.time() - marker.stat().st_mtime < DEDUP_SECONDS:
+    marker = state / ("alert-" + fingerprint(result))
+    if recently_sent(marker):
         return "suppressed"
     message = EmailMessage()
     message["Subject"] = f'DCO {result["environment"]} {result["test_type"]} {result["status"]}'
