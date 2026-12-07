@@ -33,6 +33,8 @@ curl --fail --silent --show-error https://ops.example.org/health
 
 `migrate`의 종료 코드 0과 DB·API·worker의 health를 확인한다. 외부 `/health`의 본문은 `{"status":"ok"}`이고 외부 `/api/v1/ready`는 404다. 브라우저에서 로그인 후 직접 URL 새로고침, 티켓 조회, 검색, 인수인계 화면을 확인한다. Gemini 검증에는 합성 입력 한 건을 사용한다. 인증서 갱신 후에는 `dc exec -T nginx nginx -s reload`로 재로드한다. 로그는 `dc logs --since 15m nginx api worker`에서 요청 ID와 상태를 확인한다.
 
+자동 배포 검증과 15분 Smoke 설치는 [Playwright 운영 Runbook](playwright-operations.md)을 따른다. 자동 배포 명령은 위 Compose 기동 및 준비 확인에 운영 읽기 Smoke와 격리 Fake Playwright 검증을 연동한다.
+
 ## 일관된 백업
 
 서비스 중단 시간에 API와 worker를 정지하면 파일과 DB의 시점을 맞출 수 있다. 백업 디렉터리는 배포 계정만 접근하도록 하고, 보관소에 이중으로 저장한다. 다음 명령은 Ubuntu Bash에서 실행한다. [PostgreSQL pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html)

@@ -1,0 +1,9 @@
+FROM mcr.microsoft.com/playwright:v1.57.0-noble
+WORKDIR /qa
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY tsconfig.json playwright*.config.ts ./
+COPY src ./src
+COPY e2e ./e2e
+COPY e2e-training ./e2e-training
+COPY e2e-ops ./e2e-ops
