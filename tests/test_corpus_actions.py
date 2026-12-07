@@ -13,7 +13,7 @@ from app.simulation.bmc_actions import BMC_SCENARIO, BMC_VERSION
 from app.simulation.evaluation_rules import grade
 from app.simulation.network_actions import NETWORK_SCENARIO, NETWORK_VERSION
 from main import app
-from tests import corpus_bmc
+from tests import corpus_bmc, corpus_v11
 from tests.corpus_network import SOP_QUERY, SOP_SECTION
 
 
@@ -348,3 +348,89 @@ def test_bmc_v11_distinguishes_management_fault_from_missing_evidence():
                 assert rules[code]["result"] == "PASS"
             assert evidence["action_id"] in rules["DOCUMENT_ACCURACY"]["evidence_refs"]
             assert rules["POST_REPAIR_VALIDATION"]["result"] == "NOT_APPLICABLE"
+
+
+@pytest.mark.skipif(engine().url.database != "polytech_training_corpus" or os.getenv("APP_ENV") != "simulation",
+                    reason="Requires the isolated seeded corpus and evaluation worker")
+@pytest.mark.parametrize(("scenario", "incident_code", "missing_label"), [
+    ("boot", "POST_STALL", "부팅 볼륨 목록"),
+    ("memory", "MEM_ECC_ERROR", None),
+    ("storage", "STORAGE_LATENCY", "우회 I/O 시험"),
+    ("power", "PSU_REDUNDANCY_LOST", "상위 분기 이벤트 시각"),
+    ("major", "MULTI_SERVICE_ALERT", "조회 오류율"),
+    ("recovery", "INTERMITTENT_ERROR", "대기열"),
+])
+def test_v11_guided_cases_follow_sop_and_keep_observed_evidence(scenario, incident_code, missing_label):
+    origin = {"Origin": settings().origin}
+    account = {"username": f"guided-qa-{uuid4().hex}", "password": uuid4().hex}
+    with TestClient(app, base_url=settings().origin) as client:
+        assert client.post("/api/v1/auth/register", json=account, headers=origin).status_code == 201
+        login = client.post("/api/v1/auth/login", json=account, headers=origin)
+        assert login.status_code == 200
+        auth = {**origin, "X-CSRF-Token": login.json()["csrf_token"]}
+
+        def post(path, body, status=201):
+            response = client.post(path, headers={**auth, "Idempotency-Key": uuid4().hex}, json=body)
+            assert response.status_code == status, response.text
+            return response.json()
+
+        run = post("/api/v1/simulation-runs", {"scenario_key": f"synthetic-ops-{scenario}", "scenario_version": "1.1"})
+        base = f'/api/v1/simulation-runs/{run["id"]}'
+        tickets = client.get(base + "/incoming-handover").json()["tickets"]
+        notes = []
+        terminal = []
+        for index, (ticket, case) in enumerate(zip(tickets, corpus_v11.CASES[scenario], strict=True)):
+            path = ticket["ticket_url"]
+            detail = client.get(path).json()
+            assert detail["title"] == case.title
+            sop, = detail["related_sops"]
+            assert sop["title"] == f"교육용 SOP · {corpus_v11.SOPS[scenario].title}"
+            document = client.get(sop["source_url"]).json()
+            assert corpus_v11.SOPS[scenario].section in document["extracted_text"]
+            assert "합성" not in document["extracted_text"]
+            catalog = client.get(path + "/actions").json()["catalog"]
+            gates = [step for step in catalog if not step["available"]]
+            assert {step["action_code"] for step in catalog} == {step["code"] for step in case.steps}
+            assert gates
+            assert post(path + "/actions", {"action_code": gates[0]["action_code"], "note": case.next_action},
+                        409)["error"]["code"] == "ACTION_PRECONDITION_FAILED"
+            receipts = [post(path + "/actions", {"action_code": step["code"],
+                                                "note": case.next_action if step.get("requires_note") else None})
+                        for step in case.steps]
+            results = [event["result"] for event in receipts]
+            assert all(result["observations"] for result in results)
+            assert client.get(path + "/actions").json()["activity"] == receipts
+            if index == 0:
+                assert incident_code in {result["error_code"] for result in results}
+                if scenario in {"memory", "storage"}:
+                    after = results[-1]
+                    assert after["diagnostic_status"] == "NO_ISSUE"
+                    assert after["error_code"] is None and "before" in after["observations"][0]
+                    assert after["health"] == ("healthy" if scenario == "memory" else "degraded")
+            else:
+                assert results[-1]["outcome"] == "REQUEST_RECORDED"
+                assert not {"REPLACE_MEMORY", "SWITCH_REDUNDANT_PATH"}.intersection(step["action_code"] for step in catalog)
+                if missing_label:
+                    assert any(missing_label in result.get("unconfirmed", []) for result in results)
+                    assert any(metric["label"] == missing_label and metric["value"] is None
+                               for result in results for metric in result["observations"])
+            terminal.append(receipts[-1]["action_id"])
+            notes.append({"ticket_id": ticket["ticket_id"], "next_action": case.next_action})
+        assert all("guided_cases" not in host["state"] for host in client.get(base + "/hosts").json()["items"])
+        draft = client.put(base + "/outgoing-handover", headers=auth,
+                           json={"expected_revision": 0, "content": {"summary": "관측과 재확인 사항 인계", "open_items": notes}})
+        assert draft.status_code == 200, draft.text
+        post(base + "/outgoing-handover/finalize", {"confirm": True, "expected_revision": draft.json()["revision"]}, 200)
+        deadline = time.monotonic() + 25
+        while (summary := client.get(base + "/evaluation").json())["rules_status"] in {"PENDING", "PROCESSING"}:
+            assert time.monotonic() < deadline, summary
+            time.sleep(0.25)
+        assert summary["rules_status"] == "READY", summary
+        for index, (ticket, action_id) in enumerate(zip(tickets, terminal, strict=True)):
+            evaluated = client.get(f'{base}/evaluation/tickets/{ticket["ticket_id"]}').json()
+            rules = {rule["rule_code"]: rule for rule in evaluated["rule_results"]}
+            for code in ("APPROPRIATE_VIRTUAL_ACTION", "DOCUMENT_ACCURACY", "HANDOVER_UNRESOLVED"):
+                assert rules[code]["result"] == "PASS"
+            assert action_id in rules["DOCUMENT_ACCURACY"]["evidence_refs"]
+            repairs = index == 0 and scenario in {"memory", "storage"}
+            assert rules["POST_REPAIR_VALIDATION"]["result"] == ("PASS" if repairs else "NOT_APPLICABLE")

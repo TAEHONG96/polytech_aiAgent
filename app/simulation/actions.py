@@ -17,6 +17,7 @@ from app.models import Ticket, TicketEvent
 from app.simulation.access import OwnedRun, WritableRun
 from app.simulation.bmc_actions import BMC_SCENARIO, BMC_VERSION, bmc_options
 from app.simulation.corpus_actions import SCENARIOS as CORPUS_SCENARIOS, diagnosis, options as corpus_options
+from app.simulation.guided_actions import GUIDED_SCENARIOS, GUIDED_VERSION, guided_options
 from app.simulation.learning import learning_source
 from app.simulation.models import LearningEvent, Scenario, ScenarioHost, SimulationRunHost
 from app.simulation.network_actions import NETWORK_SCENARIO, NETWORK_VERSION, network_options
@@ -46,10 +47,13 @@ def rules(db: Database, ticket: Ticket, host: SimulationRunHost) -> dict:
     scenario = db.get(Scenario, ticket.scenario_id)
     catalog = scenario.config.get("action_catalog", [])
     asset = host.state.get("asset_kind")
+    guided = scenario.scenario_key in GUIDED_SCENARIOS and scenario.version == GUIDED_VERSION
+    if guided and (case := scenario.config.get("guided_cases", {}).get(str(host.scenario_host_id))):
+        return guided_options(case)
     result = {item["code"]: (item["label"], item["variants"][asset]) for item in catalog if asset in item["variants"]}
     network_pilot = (scenario.scenario_key, scenario.version) == (NETWORK_SCENARIO, NETWORK_VERSION)
     bmc_pilot = (scenario.scenario_key, scenario.version) == (BMC_SCENARIO, BMC_VERSION)
-    if scenario.scenario_key in CORPUS_SCENARIOS and (scenario.version == "1.0" or network_pilot or bmc_pilot):
+    if scenario.scenario_key in CORPUS_SCENARIOS and (scenario.version == "1.0" or network_pilot or bmc_pilot or guided):
         result = {code: (label, {**rule, "repeatable": code != "REPLACE_MEMORY"}) for code, (label, rule) in result.items()}
         if scenario.scenario_key in {"synthetic-ops-major", "synthetic-ops-recovery"} and asset != "incident":
             result.update(corpus_options({**host.state, "asset_kind": "incident"}))

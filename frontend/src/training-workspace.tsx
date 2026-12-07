@@ -425,10 +425,7 @@ function Knowledge({ base, ticketId, session, readOnly = false, initialQuery = '
       <a href={trainingSourceHref(hit.source_url)}>{hit.title}</a>
       {hit.section && <span> · {hit.section}</span>}
       {hit.page_number && <span> · {hit.page_number}쪽</span>}
-      <details className="training-excerpt">
-        <summary><span aria-hidden="true">{hit.content}</span>검색 구절 펼치기 / 접기</summary>
-        <p className="knowledge-text">{hit.content}</p>
-      </details>
+      {hit.content && <p className="training-excerpt">{hit.content}</p>}
       {hit.source_type === 'SOP' && ticketId && !readOnly &&
         <LearningControl path={base + '/tickets/' + ticketId} kind="SOP" sourceId={hit.source_id} session={session} />}
     </li>))}</ul></> : <p role="status">검색 결과가 없습니다. 오류 코드나 장비 이름으로 다시 찾아보세요.</p>)}

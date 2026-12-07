@@ -24,10 +24,11 @@ from app.knowledge.models import IndexJob, IndexStatus, KnowledgeChunk, SopDocum
 from app.models import User
 from app.settings import settings
 from app.simulation.bmc_actions import BMC_RULE_VERSION, BMC_SCENARIO, BMC_VERSION
+from app.simulation.guided_actions import GUIDED_RULE_VERSION, GUIDED_SCENARIOS, GUIDED_VERSION
 from app.simulation.models import Scenario, ScenarioHost, ScenarioIncident, ScenarioShiftSlot, ScenarioTicketTemplate
 from app.simulation.network_actions import NETWORK_RULE_VERSION, NETWORK_SCENARIO, NETWORK_VERSION
 from app.tickets import Severity, TicketStatus
-from tests import corpus_bmc
+from tests import corpus_bmc, corpus_v11
 from tests.corpus_data import HOST_HISTORY, SCENARIOS, SOPS
 from tests.corpus_expectations import EXPECTATIONS
 from tests.corpus_network import NETWORK_IMPACT, NETWORK_OBSERVATIONS, NETWORK_ROW, SOP, SOP_KEY, SOP_QUERY, SOP_SECTION, SOP_TITLE
@@ -70,6 +71,8 @@ def corpus_scenarios():
             yield position, key, NETWORK_VERSION, NETWORK_ROW
         if PREFIX + key == BMC_SCENARIO:
             yield position, key, BMC_VERSION, corpus_bmc.BMC_ROW
+        if key in corpus_v11.CASES:
+            yield position, key, GUIDED_VERSION, corpus_v11.scenario_row(key)
 
 
 def linked_sop(key, version, ticket_key, sop):
@@ -77,12 +80,14 @@ def linked_sop(key, version, ticket_key, sop):
         return SOP_KEY
     if (PREFIX + key, version) == (BMC_SCENARIO, BMC_VERSION) and ticket_key in corpus_bmc.BMC_READINGS:
         return corpus_bmc.SOP_KEY
+    if PREFIX + key in GUIDED_SCENARIOS and version == GUIDED_VERSION and ticket_key in {"ticket-01", "ticket-02"}:
+        return corpus_v11.sop_key(key)
     return sop
 
 
 def corpus_counts():
     scenarios = list(corpus_scenarios())
-    return {"sops": len(SOPS) + 2, "ticket_templates": sum(len(row[-1]) for _, _, _, row in scenarios),
+    return {"sops": len(SOPS) + 2 + len(corpus_v11.SOPS), "ticket_templates": sum(len(row[-1]) for _, _, _, row in scenarios),
             "scenarios": len(scenarios), "host_incidents": len(scenarios)}
 
 
@@ -110,6 +115,9 @@ def sop_payload(key):
         return SOP.encode()
     if key == corpus_bmc.SOP_KEY:
         return corpus_bmc.SOP.encode()
+    for scenario, document in corpus_v11.SOPS.items():
+        if key == corpus_v11.sop_key(scenario):
+            return document.text.encode()
     title, scope, observe, act, verify = SOPS[key]
     return (
         f"# {title}\n\n가상 데이터센터 교육용 SOP. 모든 식별자와 수치는 합성입니다.\n"
@@ -144,16 +152,29 @@ def validate_data():
             and set(NETWORK_OBSERVATIONS) == {"ticket-01", "ticket-02"}, "Invalid network pilot fixtures.")
     require(len(corpus_bmc.BMC_ROW[-1]) == 5 and corpus_bmc.BMC_READINGS.keys() == corpus_bmc.BMC_IMPACT.keys()
             and set(corpus_bmc.BMC_READINGS) == {"ticket-01", "ticket-02"}, "Invalid BMC v1.1 fixtures.")
+    require({PREFIX + key for key in corpus_v11.CASES} == GUIDED_SCENARIOS
+            and corpus_v11.CASES.keys() == corpus_v11.SOPS.keys(), "Missing v1.1 case or SOP.")
+    for key, cases in corpus_v11.CASES.items():
+        require(len(cases) == 2 and cases[1].steps[-1]["outcome"] == "REQUEST_RECORDED", f"{key}: invalid v1.1 cases.")
+        for case in cases:
+            prior = set()
+            for step in case.steps:
+                references = set(step.get("after", ())) | set(step.get("after_issue", ())) | set(step.get("after_normal", ()))
+                require(references <= prior and step["code"] not in prior and step["readings"]
+                        and (not references or step.get("blocked")), f"{key}: invalid v1.1 action flow.")
+                prior.add(step["code"])
 
 
 def ensure_sops(db, actor_id):
     documents = {}
     titles = {**{key: sop[0] for key, sop in SOPS.items()}, SOP_KEY: SOP_TITLE, corpus_bmc.SOP_KEY: corpus_bmc.SOP_TITLE}
+    guided_sops = {corpus_v11.sop_key(key): sop.title for key, sop in corpus_v11.SOPS.items()}
+    titles.update(guided_sops)
     for key, sop_title in titles.items():
         payload = sop_payload(key)
         digest = hashlib.sha256(payload).hexdigest()
         filename = f"{PREFIX}{key}.md"
-        title = ("교육용 SOP · " if key == corpus_bmc.SOP_KEY else "합성 SOP · ") + sop_title
+        title = ("교육용 SOP · " if key == corpus_bmc.SOP_KEY or key in guided_sops else "합성 SOP · ") + sop_title
         matches = db.scalars(select(SopDocument).where(SopDocument.filename == filename)).all()
         if matches:
             require(len(matches) == 1, f"Duplicate fixture filename: {filename}")
@@ -196,6 +217,7 @@ def build_scenarios(db, documents):
         scenario_id = identifier(scenario_key, version)
         network_pilot = (scenario_key, version) == (NETWORK_SCENARIO, NETWORK_VERSION)
         bmc_pilot = (scenario_key, version) == (BMC_SCENARIO, BMC_VERSION)
+        guided = scenario_key in GUIDED_SCENARIOS and version == GUIDED_VERSION
         start = datetime(2026, 11, 10 + position, 8 if position % 2 == 0 else 20, tzinfo=KST)
         crews = ["ABCD"[(position + slot) % 4] for slot in range(3)]
         config = {
@@ -205,24 +227,35 @@ def build_scenarios(db, documents):
                 "ticket_templates": ["ticket-01", "ticket-02"],
             },
             "evaluation_rule_version": NETWORK_RULE_VERSION if network_pilot else
-            BMC_RULE_VERSION if bmc_pilot else "synthetic-corpus-1",
+            BMC_RULE_VERSION if bmc_pilot else GUIDED_RULE_VERSION if guided else "synthetic-corpus-1",
             "action_catalog": catalog,
         }
         hosts = []
         templates = []
         if bmc_pilot:
             config["bmc_readings"] = {}
+        if guided:
+            config["guided_cases"] = {}
         for index, (status, severity, sop, subject, symptom, diagnostic, performed, next_action) in enumerate(cases):
             ticket_key = f"ticket-{index + 1:02}"
             host_id = identifier(f"{key}/{ticket_key}/host", version)
             asset, service, code = ASSET.get(sop, (family, default_service, default_code))
             resolved = status in RESOLVED
             bmc_readings = corpus_bmc.BMC_READINGS.get(ticket_key) if bmc_pilot else None
+            guided_case = corpus_v11.CASES[key][index] if guided and index < len(corpus_v11.CASES[key]) else None
             code_missing = index == 4 or asset == "memory-pressure" or (
                 bmc_readings is not None and bmc_readings["bmc_timeouts"] is None
             )
             host_state = {"asset_kind": asset, "health": "healthy" if resolved else "degraded",
                           "error_code": None if resolved or code_missing else code}
+            if guided_case:
+                host_state["error_code"] = guided_case.error_code
+                window_start = (start - timedelta(minutes=15)).strftime("%H:%M")
+                window_end = (start - timedelta(minutes=5)).strftime("%H:%M")
+                config["guided_cases"][str(host_id)] = {
+                    "window": "교대 전 30분" if key == "memory" else f"{window_start}–{window_end} KST (10분)",
+                    "steps": list(guided_case.steps),
+                }
             if asset == "memory" and not resolved:
                 host_state["replacement_done"] = False
             network_readings = network_pilot and ticket_key in NETWORK_OBSERVATIONS
@@ -237,7 +270,7 @@ def build_scenarios(db, documents):
             previous = index < 3
             detected = start - timedelta(minutes=180 - index * 30) if previous else start
             observed = detected + timedelta(minutes=4 if previous else 0)
-            if network_readings or bmc_readings:
+            if network_readings or bmc_readings or guided_case:
                 observed = start - timedelta(minutes=4)
             finished = detected + timedelta(minutes=8) if resolved else None
             crew = crews[0] + "조 Bot" if previous else "교대 시작 관측"
@@ -246,7 +279,7 @@ def build_scenarios(db, documents):
             fields = {
                 "title": subject, "description": f"[교육용] {symptom}\n관측 로그: {diagnostic}",
                 "service": service, "severity": severity, "status": status,
-                "impact": NETWORK_IMPACT[ticket_key] if network_readings else
+                "impact": guided_case.impact if guided_case else NETWORK_IMPACT[ticket_key] if network_readings else
                           corpus_bmc.BMC_IMPACT[ticket_key] if bmc_readings else "서비스 기준선 복귀를 확인함" if resolved else
                           ("영향 범위 확인 중" if severity == "P4" else f"합성 {service} 서비스 관측 범위에서 영향 확인"),
                 "resolution": performed if resolved else None, "resolved_at": finished.isoformat() if finished else None,
@@ -382,10 +415,8 @@ def verify(owner, documents):
                 "Legacy scenarios appeared in the corpus start list.")
         require(all(item["title"].startswith("[교육용]") for item in catalog if item["scenario_key"].startswith(PREFIX)),
                 "Incorrect education title prefix.")
-        require({item["version"] for item in catalog if item["scenario_key"] == NETWORK_SCENARIO} == {VERSION, NETWORK_VERSION},
-                "Network pilot or earlier scenario version is missing.")
-        require({item["version"] for item in catalog if item["scenario_key"] == BMC_SCENARIO} == {VERSION, BMC_VERSION},
-                "BMC v1.1 or earlier scenario version is missing.")
+        require({(item["scenario_key"], item["version"]) for item in catalog if item["scenario_key"].startswith(PREFIX)}
+                == {(PREFIX + key, version) for _, key, version, _ in corpus_scenarios()}, "A published education version is missing.")
         searched = set()
         observed = 0
         host_incidents = 0
@@ -453,6 +484,8 @@ def verify(owner, documents):
                         query, section = SOP_QUERY, SOP_SECTION
                     elif sop_key == corpus_bmc.SOP_KEY:
                         query, section = corpus_bmc.SOP_QUERY, corpus_bmc.SOP_SECTION
+                    elif key in corpus_v11.SOPS and sop_key == corpus_v11.sop_key(key):
+                        query = section = corpus_v11.SOPS[key].section
                     else:
                         query, section = SOPS[sop_key][0], None
                     search = client.post(base + "/knowledge/search", headers=auth, json={

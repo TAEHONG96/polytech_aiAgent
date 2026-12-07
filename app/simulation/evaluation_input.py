@@ -22,7 +22,7 @@ def ticket_versions(db: Session, run: SimulationRun) -> dict[str, int]:
 
 
 def frozen_input(db: Session, run: SimulationRun, now: datetime, items: list[dict],
-                 open_items: dict, warnings: list[dict]) -> dict:
+                 open_items: dict, warnings: list[dict], guided_cases: dict) -> dict:
     rows = db.execute(select(Ticket, ScenarioTicketTemplate.template_key, SimulationRunHost.state).outerjoin(
         ScenarioTicketTemplate, ScenarioTicketTemplate.id == Ticket.scenario_ticket_template_id,
     ).join(SimulationRunHost, (SimulationRunHost.simulation_run_id == run.id)
@@ -55,6 +55,7 @@ def frozen_input(db: Session, run: SimulationRun, now: datetime, items: list[dic
     for ticket, key, state in rows:
         tid = str(ticket.id)
         timeline = sorted(events[ticket.id], key=lambda event: event["sequence"])
+        case = guided_cases.get(str(ticket.scenario_host_id))
         tickets.append({
             "id": tid, "key": key, "origin": ticket.training_origin, "version": ticket.version,
             "status": ticket.status, "archived_at": ticket.archived_at, "asset_kind": state.get("asset_kind"),
@@ -65,6 +66,7 @@ def frozen_input(db: Session, run: SimulationRun, now: datetime, items: list[dic
             "handover_note": open_items.get(tid),
             "warnings": [entry["code"] for entry in warnings if entry.get("ticket_id") == tid],
             "activity_status": "ATTEMPTED" if any(event["type"] in ATTEMPTS for event in timeline) else "NOT_ATTEMPTED",
+            **({"guided_actions": [step["code"] for step in case["steps"]]} if case else {}),
         })
     return jsonable_encoder({"schema": 1, "last_event_sequence": run.last_event_sequence, "finalized_at": now,
                              "tickets": tickets, "warnings": warnings})

@@ -18,6 +18,7 @@ from app.simulation.bmc_actions import BMC_RULE_VERSION
 from app.simulation.evaluation_feedback import explain
 from app.simulation.evaluation_input import ELIGIBLE
 from app.simulation.evaluation_rules import grade
+from app.simulation.guided_actions import GUIDED_RULE_VERSION
 from app.simulation.models import SimulationEvaluation as Evaluation, SimulationRun, SimulationTicketEvaluation as Entry
 from app.simulation.network_actions import NETWORK_RULE_VERSION
 
@@ -27,6 +28,7 @@ MAX_ATTEMPTS = 3
 LEASE = timedelta(seconds=120)
 RULE_VERSIONS = {"dco-basic-1.0": grade, "dco-basic-1.1": grade,
                  "synthetic-corpus-1": partial(grade, flexible=True),
+                 GUIDED_RULE_VERSION: partial(grade, flexible=True, guided_training=True),
                  BMC_RULE_VERSION: partial(grade, flexible=True, bmc_pilot=True),
                  NETWORK_RULE_VERSION: partial(grade, flexible=True, network_pilot=True)}
 

@@ -35,7 +35,7 @@ def bmc_decision_evidence(ticket_key: str, performed: list[dict]) -> list[dict]:
 
 
 def grade(ticket: dict, report_id: str, *, flexible: bool = False, network_pilot: bool = False,
-          bmc_pilot: bool = False) -> dict:
+          bmc_pilot: bool = False, guided_training: bool = False) -> dict:
     timeline = ticket["events"]
     performed = [event for event in timeline if event["type"] == "virtual_action_performed"]
     by_id = {event["id"]: event for event in performed}
@@ -57,6 +57,16 @@ def grade(ticket: dict, report_id: str, *, flexible: bool = False, network_pilot
 
     def outcome(event):
         return (event["details"].get("result") or {}).get("outcome")
+
+    def guided_evidence(actions):
+        seen = {}
+        for event in performed:
+            action = code(event)
+            if action == actions[-1] and outcome(event) and all(prior in seen for prior in actions[:-1]):
+                return [*(seen[prior] for prior in actions[:-1]), event]
+            if outcome(event):
+                seen[action] = event
+        return []
 
     diagnostic_codes = {"CHECK_SERVER_STATUS", "RUN_BMC_DIAGNOSTICS"}
     if flexible:
@@ -91,7 +101,10 @@ def grade(ticket: dict, report_id: str, *, flexible: bool = False, network_pilot
                            and any(check["sequence"] < event["sequence"] for check in diagnosed)] if flexible else []
     pilot_ticket = ticket["key"] if network_pilot else None
     bmc_ticket = bmc_pilot and ticket["key"] in {"ticket-01", "ticket-02"}
-    if bmc_ticket:
+    guided_actions = ticket.get("guided_actions") if guided_training else None
+    if guided_actions:
+        supported_decisions = guided_evidence(guided_actions) if not interventions and ticket["status"] not in RESOLVED else []
+    elif bmc_ticket:
         supported_decisions = bmc_decision_evidence(ticket["key"], performed) if ticket["status"] not in RESOLVED else []
     elif pilot_ticket == "ticket-02":
         missing = [event for event in diagnosed if code(event) == "COMPARE_PORT_COUNTERS" and outcome(event) == "MISSING_DATA"]
@@ -103,6 +116,9 @@ def grade(ticket: dict, report_id: str, *, flexible: bool = False, network_pilot
     elif flexible and not interventions and not supported_decisions and ticket["status"] not in RESOLVED:
         supported_decisions = diagnosed if ticket["included"] and ticket["handover_next_action"] else []
     justified = interventions or supported_decisions
+    if guided_actions and interventions:
+        last_action = code(interventions[-1])
+        justified = guided_evidence(guided_actions[:guided_actions.index(last_action) + 1]) if last_action in guided_actions else []
     applies = flexible or bool(action_code)
     emit("APPROPRIATE_VIRTUAL_ACTION", "NOT_APPLICABLE" if not applies else "PASS" if justified
          else "NOT_MET" if performed else "NOT_OBSERVED", event_refs(justified or performed))
@@ -110,11 +126,15 @@ def grade(ticket: dict, report_id: str, *, flexible: bool = False, network_pilot
     if interventions:
         last = interventions[-1]
         validation_code = "RERUN_DIAGNOSTICS"
-        if code(last) == "SWITCH_REDUNDANT_PATH":
+        if guided_actions:
+            validation_code = guided_actions[-1]
+        elif code(last) == "SWITCH_REDUNDANT_PATH":
             validation_code = "MEASURE_PACKET_LOSS" if asset == "network" else "MEASURE_STORAGE_LATENCY"
         after = [event for event in performed if code(event) == validation_code and event["sequence"] > last["sequence"]]
         if pilot_ticket == "ticket-01":
             after = [event for event in after if outcome(event) in {"SERVICE_RECOVERED", "SERVICE_IMPAIRED"}]
+        if guided_actions:
+            after = [event for event in after if outcome(event) == "MEASURED"]
     emit("POST_REPAIR_VALIDATION", "NOT_APPLICABLE" if not interventions else "PASS" if after else "NOT_MET",
          event_refs(interventions + after))
     tasks = [task for task in ticket["work"] if task["note"] or task["status"] == "done"]
@@ -123,7 +143,10 @@ def grade(ticket: dict, report_id: str, *, flexible: bool = False, network_pilot
     if ticket["handover_next_action"]:
         proof.append(ref("handover", report_id))
     documented = (after or supported_decisions) and recorded
-    explicit_handover = bmc_ticket or pilot_ticket in {"ticket-01", "ticket-02"}
+    verified_recovery = any(event["details"]["result"]["health"] == "healthy"
+                            and event["details"]["result"]["diagnostic_status"] == "NO_ISSUE" for event in after) if guided_actions else False
+    explicit_handover = (bmc_ticket or pilot_ticket in {"ticket-01", "ticket-02"}
+                         or (guided_actions and (ticket["status"] not in RESOLVED or not verified_recovery)))
     if explicit_handover:
         documented = (after or supported_decisions) and ticket["included"] and bool(ticket.get("handover_note"))
     emit("DOCUMENT_ACCURACY", "PASS" if documented else "NOT_MET" if proof else "NOT_OBSERVED", proof)
