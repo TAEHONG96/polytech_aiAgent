@@ -91,6 +91,7 @@ test('가입·로그인·모바일 근무 시작과 Bot 인계를 건너 자유 
   await page.setViewportSize({ width: 375, height: 850 })
   await account(page, true)
   await page.reload()
+  await expect(page.getByRole('heading', { name: '내 실습', exact: true })).toBeVisible()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: '본문으로 이동' })).toBeFocused()
   await page.keyboard.press('Enter')
@@ -259,14 +260,19 @@ test('승인 SOP와 과거 사고의 링크, 검색 및 고정 평가 근거는 
   const incident = await (await page.request.get(api + target + '/host-incidents')).json()
   const [past] = incident.items
   expect(past.incident_key).toBe('SYN-MEM-01')
+  let sopId = ''
   await expect.poll(async () => {
     const list = await (await page.request.get(api + run + '/sops')).json()
-    return list.items.find((item: { title: string; status: string }) => item.title.includes('dco-basic 1.1') && item.status === 'COMPLETED')?.id
+    sopId = list.items.find((item: { filename: string; status: string }) =>
+      item.filename === 'dco-basic-1.1-memory-check.md' && item.status === 'COMPLETED')?.id
+    return sopId
   }).toBeTruthy()
-  const sopLink = page.locator('#knowledge').getByRole('link', { name: '합성 데이터센터 메모리 진단 · dco-basic 1.1', exact: true })
-  const sopPath = (await sopLink.getAttribute('href'))!
-  const sopId = sopPath.split('/').at(-1)!
+  await page.getByRole('link', { name: 'SOP 목록', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '승인 SOP 목록', exact: true })).toBeVisible()
+  const sopPath = `${run}/sops/${sopId}`
+  await expect(page.getByRole('link', { name: /데이터센터 메모리 진단 · dco-basic 1\.1/ })).toHaveAttribute('href', sopPath)
   const pastPath = past.source_url.replace(api, '')
+  await page.goto(target)
   await page.locator('#incidents').getByRole('link', { name: past.title }).click()
   await expect(page.getByRole('heading', { name: past.title, exact: true })).toBeVisible()
   await page.goto(sopPath)

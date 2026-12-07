@@ -99,6 +99,10 @@ def test_offers_are_verified_and_click_gates_idempotent_generation_and_workflow_
     assert initial["id"] == command(chat, offer, inputs, "view", request_id=click_id)["id"]
     level1 = completed(chat, offer, inputs, initial)
     assert level1["level"] == 1 and level1["execution_mode"] == "mock" and level1["model_calls"] == 1
+    with Session(engine()) as db:
+        usage = db.get(AgentRun, UUID(level1["id"])).usage
+        assert [skill["name"] for skill in usage["skills"]] == ["proactive-assistance"]
+        assert usage["tool_names"] == ["search_sop"]
     # A linked natural-language request uses the very same hint series.
     chat_body = {"conversation_id": chat.conversation, "request_id": str(uuid4()), "message": "조금 더 알려줘",
         "page_context": inputs["page_context"], "action_view_id": str(uuid4()), "tutor_offer_id": offer["id"], "tutor_tab_id": inputs["tab_id"]}

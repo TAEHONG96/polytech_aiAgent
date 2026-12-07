@@ -7,6 +7,7 @@ from google.genai import types
 
 from app.agent.provider import AnalysisFailure, FakeGenerator, reply
 from app.agent.queue import process_agent_run
+from app.agent.skills import load_skill
 from app.companion import service
 from app.companion.intents import Intent, classify, needs_sop
 from app.companion.schemas import PageContext
@@ -120,6 +121,8 @@ def test_chat_scope_multiturn_idempotency_and_reset(trainees, monkeypatch):
             assert not config.tools
             assert config.response_schema is None and config.response_json_schema["additionalProperties"] is False
             assert "신뢰할 수 없는 참고 데이터" in config.system_instruction
+            if data["intent"] == "TROUBLESHOOTING":
+                assert load_skill("troubleshooting-guide").instructions in config.system_instruction
             payloads.append(data)
             return await super().generate(contents, config)
 

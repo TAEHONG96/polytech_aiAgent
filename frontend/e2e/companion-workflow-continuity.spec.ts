@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
+import type { Route } from '@playwright/test'
 
 const compare = '현재 티켓에 맞는 SOP를 찾아서 어떤 문서가 가장 관련성이 높은지 설명해 줘.'
 const compareOpen = '현재 티켓에 맞는 SOP를 찾아서 어떤 문서가 가장 관련성이 높은지 설명해 주고, 내가 선택한 문서를 열어줘.'
@@ -108,14 +109,28 @@ test('preserves SOP comparisons and continues handover goals after confirmed nav
   const draftRequested = new Promise<void>(resolve => { requested = resolve })
   const waitForDraft = new Promise<void>(resolve => { release = resolve })
   const draftUrl = `**${apiRun}/outgoing-handover`
-  await page.route(draftUrl, async route => { requested(); await waitForDraft; await route.continue() }, { times: 1 })
+  // Development mode can ask for the draft more than once during a mount.
+  const holdDraft = async (route: Route) => {
+    requested()
+    await waitForDraft
+    try {
+      await route.continue()
+    } catch (error) {
+      // React can cancel the first development-mode request before its duplicate.
+      if (!(error instanceof Error && error.message.includes('Route is already handled!'))) throw error
+    }
+  }
+  await page.route(draftUrl, holdDraft)
   try {
     await e1.action.getByRole('button', { name: '이동', exact: true }).click()
     await draftRequested
     await expect(page).toHaveURL(`${origin}${run}#outgoing`)
     await expect(section).toHaveCount(0)
     await expect(e1.article).not.toContainText('이전 기록과 현재 기록')
-  } finally { release() }
+  } finally {
+    release()
+    await page.unrouteAll({ behavior: 'wait' })
+  }
   const continued = await e1.expectState('COMPLETED', 'E-1 완료')
   expect(continued.workflow.model_calls).toBe(2)
   expect(continued.answer).toMatch(/이전 Bot/)

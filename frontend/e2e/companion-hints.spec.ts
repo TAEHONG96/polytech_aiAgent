@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
+import { moveToCompanion } from './companion-pointer'
 import { contextEvents, selectHints } from '../src/companion/companion-hints'
 import type { CompanionPageContext } from '../src/companion/companion-context'
 
@@ -162,7 +163,7 @@ test('개발 버튼의 우선순위, 중복 방지와 드래그 취소를 확인
   await page.getByRole('button', { name: '우선 힌트 테스트', exact: true }).click()
   await page.getByText('컴패니언', { exact: true }).click()
   const bounds = (await pet(page).boundingBox())!
-  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+  await moveToCompanion(page, pet(page))
   await page.mouse.down()
   await page.mouse.move(bounds.x + 20, bounds.y - 20)
   await page.mouse.up()

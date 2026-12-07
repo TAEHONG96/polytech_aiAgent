@@ -12,6 +12,7 @@ from app.agent.analysis import content_of, user_content
 from app.agent.provider import AnalysisFailure
 from app.agent.queue import owned_run, utcnow
 from app.agent.schemas import Evidence, ShortText, StrictInput, clean_text
+from app.agent.skills import compose_system, select_skill
 from app.agent.tools import Toolbox
 from app.companion.schemas import ChatDraft, PageContext
 from app.companion.service import POLICY, check_chat_requester, scoped_context, scoped_result
@@ -65,7 +66,7 @@ def authorized_context(work, context, result, *, details=False):
         return info, facts
 
 
-async def generate(work, result, model, usage, payload, output_type, policy, *, response_schema=None):
+async def generate(work, result, model, usage, payload, output_type, policy, *, response_schema=None, skill=None):
     flow = result["workflow"]
     if flow["model_calls"] >= MAX_MODEL_CALLS:
         raise AnalysisFailure("WORKFLOW_MODEL_LIMIT", "최대 모델 호출 횟수를 모두 사용했습니다.")
@@ -78,7 +79,7 @@ async def generate(work, result, model, usage, payload, output_type, policy, *, 
     try:
         async with asyncio.timeout(seconds):
             response = await model.generate([user_content(payload)], types.GenerateContentConfig(
-                system_instruction=policy, response_mime_type="application/json",
+                system_instruction=compose_system(policy, skill), response_mime_type="application/json",
                 response_json_schema=response_schema or output_type.model_json_schema(), max_output_tokens=1800,
             ))
     except TimeoutError as exc:
@@ -110,6 +111,9 @@ async def run_workflow(work, model, usage):
     context = PageContext.model_validate(flow["context"])
     usage.model_requests = flow["model_calls"]
     usage.embedding_requests = flow["embedding_calls"]
+    usage.skills = prior_usage.get("skills", [])
+    usage.tool_names = prior_usage.get("tool_names", [])
+    usage.elapsed_ms = prior_usage.get("elapsed_ms", 0)
     for name in ("input_tokens", "output_tokens", "total_tokens"):
         setattr(usage, name, prior_usage.get(name, 0))
 
@@ -189,6 +193,7 @@ async def run_read_step(work, context, result, model, usage, facts, name):
         data["ticket"] = ticket
         return {"ticket_id": str(context.ticket_id)}
     elif name == "search_sop":
+        skill = select_skill(usage, "sop-retrieval", "workflow_search_sop")
         ticket = data["ticket"]
         query = clean_text(" ".join(filter(None, (ticket["title"], ticket["observed_error"], data.get("clue"), work.message[:90]))), 300)
         toolbox = Toolbox(work.requested_by, context.ticket_id, run_id=context.run_id)
@@ -197,7 +202,7 @@ async def run_read_step(work, context, result, model, usage, facts, name):
         checkpoint(work, result, usage)
         try:
             async with asyncio.timeout(min(18, max(0, (work.deadline - utcnow()).total_seconds()))):
-                outcome = await toolbox.execute("search_sop", {"query": query, "limit": 3})
+                outcome = await skill.execute(toolbox, usage, "search_sop", {"query": query, "limit": 3})
         except TimeoutError as exc:
             raise AnalysisFailure("WORKFLOW_SEARCH_UNAVAILABLE", "승인 SOP 검색 시간이 지났습니다.", retryable=True) from exc
         if outcome.status != "ok":
@@ -219,9 +224,10 @@ async def run_read_step(work, context, result, model, usage, facts, name):
     elif name == "compare_sops":
         return await compare_sops(work, context, result, model, usage)
     elif name == "analyze":
+        skill = select_skill(usage, "ticket-analysis", "workflow_analyze")
         output = await generate(work, result, model, usage, {"purpose": "workflow_summary", "message": work.message,
             "current_context": flow["context"], "verified": data["ticket"], "evidence": data["evidence"]}, ChatDraft,
-            POLICY + "\n관측된 사실, 근거가 있는 다음 확인 항목, 아직 확인되지 않은 사항을 나눠 답하세요. 실행 제안은 비워 두세요.")
+            POLICY + "\n관측된 사실, 근거가 있는 다음 확인 항목, 아직 확인되지 않은 사항을 나눠 답하세요. 실행 제안은 비워 두세요.", skill=skill)
         keys = {row["key"] for row in data["evidence"]}
         if any(key not in keys for key in output.citation_keys):
             raise AnalysisFailure("WORKFLOW_INVALID_CITATION", "분석에서 사용한 근거를 확인할 수 없습니다.", retryable=True)
@@ -262,12 +268,13 @@ async def compare_sops(work, context, result, model, usage):
     comparison = None
     assessments = []
     if candidates:
+        skill = select_skill(usage, "sop-retrieval", "workflow_compare_sops")
         prompt = {"purpose": "workflow_compare_sops", "message": work.message, "verified_ticket": data["ticket"],
                   "evidence": list(candidates.values())}
         comparison = await generate(work, result, model, usage, prompt, SopComparison, POLICY +
             "\n각 후보 키를 한 번씩 평가하세요. 티켓 증상·오류 코드와 문서 본문의 적용 조건을 대조해 "
             "추천 이유, 실제로 일치하는 관측, 적용 범위 및 불일치 또는 아직 확인되지 않은 사항을 한국어로 기록하세요. "
-            "다른 자료나 검색 점수에 의존하지 마세요. 우선할 근거가 없으면 recommended_key를 null로 두세요.")
+            "다른 자료나 검색 점수에 의존하지 마세요. 우선할 근거가 없으면 recommended_key를 null로 두세요.", skill=skill)
         keys = [row.key for row in comparison.assessments]
         if (len(keys) != len(candidates) or set(keys) != candidates.keys()
                 or comparison.recommended_key is not None and comparison.recommended_key not in candidates):
@@ -297,11 +304,12 @@ async def explain_handover(work, context, result, model, usage, facts):
         "저장된 인계 요약", "포함된 티켓", "티켓 상태", "기록된 다음 조치"]
     records = {"destination": flow["context"], "handover": draft, "practice_status": practice_status,
                "editable": editable, "outgoing_fields": fields, "run_incoming_section": "4조 2교대 근무의 이전 Bot 인계 보고서"}
+    skill = select_skill(usage, "shift-handover", "workflow_explain_handover")
     guide = await generate(work, result, model, usage, {"purpose": "workflow_explain_handover", "message": work.message,
         "verified": records}, HandoverGuide, POLICY + "\n실제 도착한 발신 인계 화면을 한국어로 안내하세요. "
         "이전 Bot 인계는 근무 영역의 참고 기록이고 발신 인계는 현재 근무에서 다음 Bot에게 넘기는 내용입니다. "
         "제공된 필드와 읽기 전용 여부에 맞춰 미해결 티켓의 상태와 다음 조치를 어디서 비교할지 설명하세요. "
-        "현재 항목 수와 리비전은 참고 데이터입니다. 제공되지 않은 기능, 필드, 관찰 결과를 추정하지 마세요.")
+        "현재 항목 수와 리비전은 참고 데이터입니다. 제공되지 않은 기능, 필드, 관찰 결과를 추정하지 마세요.", skill=skill)
     labels = {"purpose": "이 화면의 역할", "review_fields": "확인할 항목", "previous_vs_current": "이전 기록과 현재 기록",
               "next_shift": "다음 Bot에게 전달되는 내용", "unresolved_work": "미완료 업무와 다음 조치"}
     answer = "\n\n".join(f"**{label}**\n{clean_text(getattr(guide, name), 500)}" for name, label in labels.items())

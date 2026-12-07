@@ -158,6 +158,12 @@ def test_sop_comparison_and_explicit_selection_are_separate_from_approval(chat_a
     assert explained["workflow"]["status"] == "COMPLETED" and explained["action_proposal"] is None
     assert {entry["sop_id"] for entry in explained["sop_comparison"]["candidates"]} == {str(item) for item in sop_evidence}
     assert all(entry["scope"] == "합성 관측값" for entry in explained["sop_comparison"]["candidates"])
+    with Session(engine()) as db:
+        usage = db.get(AgentRun, UUID(explained["message_id"])).usage
+        assert {(skill["name"], skill["reason"]) for skill in usage["skills"]} == {
+            ("sop-retrieval", "workflow_search_sop"), ("sop-retrieval", "workflow_compare_sops"),
+        }
+        assert usage["tool_names"] == ["search_sop"]
     choosing = submit(chat, COMPARE_OPEN, context=context)
     assert choosing["workflow"]["input_kind"] == "sop_selection" and choosing["sop_comparison"]["reason"]
     endpoint, identity = decision(chat, choosing)

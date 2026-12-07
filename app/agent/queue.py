@@ -218,6 +218,7 @@ def process_agent_run(model_factory=generator) -> bool:
     try:
         with Session(engine()) as db, db.begin():
             run = owned_run(db, work)
+            usage.elapsed_ms += round((time.monotonic() - started) * 1000)
             run.usage = asdict(usage)
             if failure:
                 fail_run(run, failure)

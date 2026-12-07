@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
+import { moveToCompanion } from './companion-pointer'
 import type { Session } from '../src/api'
 
 test.use({ viewport: { width: 1280, height: 800 } })
@@ -340,14 +341,13 @@ test('교육 화면에서 백그라운드 이동을 멈추고 진행 중인 이�
   })
   await page.clock.runFor(300)
   await expect(pet(page)).toHaveAttribute('data-state', 'walking')
-  const cursor = await center(pet(page))
-  await page.mouse.move(cursor.x, cursor.y)
+  await moveToCompanion(page, pet(page))
   await page.mouse.down()
   await page.mouse.move(2, 2)
   await expect(pet(page)).toHaveAttribute('data-state', 'surprised')
   await page.mouse.up()
   const dropped = await position(pet(page))
-  const sidebar = (await page.getByRole('complementary').boundingBox())!
+  const sidebar = (await page.locator('.training-sidebar').boundingBox())!
   expect(dropped.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width)
   await page.clock.runFor(2_000)
   await expect(pet(page)).toHaveAttribute('data-state', 'idle')

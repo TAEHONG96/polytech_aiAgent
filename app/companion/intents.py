@@ -20,8 +20,10 @@ DIAGNOSIS = re.compile(r"원인|진단|점검|트러블슈팅|복구|재현|해�
 CONCEPT = re.compile(r"차이|비교|원리|정의|개념|어떤\s*기술|무슨\s*뜻")
 SIMILAR = re.compile(r"유사|비슷|과거\s*(?:장애|사례)|이전\s*사례")
 
+VIRTUAL_ACTION = re.compile(r"가상\s*(?:조치|교체|재장착|진단)|실습\s*조치")
 
-def classify(message: str) -> Intent:
+
+def classify(message: str, *, practice_ticket: bool = False) -> Intent:
     if SOP.search(message) and not GENERAL_SOP.search(message):
         return Intent.SOP_LOOKUP
     if FOLLOW_UP.search(message) and not NEW_TICKET.search(message):
@@ -30,7 +32,7 @@ def classify(message: str) -> Intent:
         return Intent.TICKET_SUMMARY
     if CONCEPT.search(message) and not THIS_TICKET.search(message):
         return Intent.GENERAL_QUESTION
-    if DIAGNOSIS.search(message) or SIMILAR.search(message):
+    if DIAGNOSIS.search(message) or SIMILAR.search(message) or (practice_ticket and VIRTUAL_ACTION.search(message)):
         return Intent.TROUBLESHOOTING
     return Intent.GENERAL_QUESTION
 
@@ -40,3 +42,15 @@ def needs_sop(intent: Intent, message: str, previous_intent: str | None) -> bool
         intent == Intent.FOLLOW_UP
         and (DIAGNOSIS.search(message) is not None or previous_intent in (Intent.SOP_LOOKUP, Intent.TROUBLESHOOTING))
     )
+
+
+def chat_skill(intent: Intent, message: str, has_ticket: bool) -> str | None:
+    if intent == Intent.SOP_LOOKUP:
+        return "sop-retrieval"
+    if has_ticket and intent in (Intent.TROUBLESHOOTING, Intent.FOLLOW_UP) and VIRTUAL_ACTION.search(message):
+        return "virtual-action-guide"
+    if intent == Intent.TICKET_SUMMARY:
+        return "ticket-analysis"
+    if intent in (Intent.TROUBLESHOOTING, Intent.FOLLOW_UP):
+        return "troubleshooting-guide"
+    return None

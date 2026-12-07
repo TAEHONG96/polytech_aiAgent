@@ -22,3 +22,6 @@ test-results/
 !.env.sample
 !.env.template
 .aws/
+
+# Local MCP environment
+.venv-ops

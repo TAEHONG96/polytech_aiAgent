@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.agent.analysis import Budget, call_tools, content_of, user_content
 from app.agent.provider import AnalysisFailure, reply
 from app.agent.schemas import GroundingError, MAX_MODEL_REQUESTS, StrictInput, clean_text
+from app.agent.skills import compose_system, select_skill
 from app.agent.tools import SPECS, TicketArgs, ToolOutcome, Toolbox, rejection
 from app.db import engine
 from app.simulation.access import worker_scope
@@ -184,11 +185,13 @@ async def draft_handover(*, shift_id, items, user_id, model, usage, seconds, tra
                   possible_related_groups=[])
     if not items:
         return render_draft(empty.model_dump_json(), {}, False)
+    skill = select_skill(usage, "shift-handover", "handover_draft")
     toolbox = HandoverTools(shift_id, items, user_id, run_id)
     budget = Budget(time.monotonic() + seconds, usage)
     request = {"purpose": "handover", "shift_id": str(shift_id), "ticket_index": toolbox.index}
     try:
-        limited = await call_tools(request, toolbox, model, budget, trace, specs=HANDOVER_TOOLS, policy=POLICY)
+        limited = await call_tools(request, toolbox, model, budget, trace, specs=skill.specs(HANDOVER_TOOLS),
+                                   policy=compose_system(POLICY, skill))
     except AnalysisFailure as exc:
         if not (usage.tool_calls and exc.retryable and exc.code in {"AI_UNAVAILABLE", "AI_TIMEOUT"}):
             raise
@@ -197,7 +200,7 @@ async def draft_handover(*, shift_id, items, user_id, model, usage, seconds, tra
     sources.update({source.key: {**source.model_dump(mode="json"), "text": source.content}
                     for source in toolbox.search.evidence.values()})
     payload = {**request, "evidence": list(sources.values())}
-    config = types.GenerateContentConfig(system_instruction=FINAL_POLICY, response_mime_type="application/json",
+    config = types.GenerateContentConfig(system_instruction=compose_system(FINAL_POLICY, skill), response_mime_type="application/json",
                                          response_json_schema=Draft.model_json_schema(), max_output_tokens=2048)
     for attempt in range(2):
         response = await budget.invoke(model, [user_content(payload)], config)

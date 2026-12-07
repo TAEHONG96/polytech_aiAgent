@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client'
 import { api, ApiError, errorMessage, statuses } from './api'
 import type { Session, Severity, Status, Ticket, TicketPage } from './api'
 import { TrainingPage } from './training'
+import { AboutPage } from './about'
 import { CompanionContextProvider } from './companion/companion-context'
 import { AgentPage } from './agent'
 import { KnowledgeSearch, SopDetail, SopList } from './knowledge'
@@ -99,38 +100,8 @@ function Login({ onLogin, path }: { onLogin: (session: Session) => void; path: s
   )
 }
 
-const features = [
-  { href: '/tickets', title: '장애 티켓', description: '장애를 등록하고 우선순위, 상태, 담당 정보를 관리합니다. 처리 이력과 해결 내용을 티켓에서 확인할 수 있습니다.' },
-  { href: '/knowledge', title: 'SOP 문서', description: '운영 절차 문서를 등록하고 색인 상태를 확인합니다. 준비된 가상 SOP의 원본도 내려받을 수 있습니다.' },
-  {
-    href: '/knowledge/search',
-    title: '지식 검색',
-    description: 'RAG(검색 증강 생성)의 검색 단계를 활용합니다. SOP와 해결·종료 티켓을 텍스트 조각으로 나누어 임베딩하고, 장애 증상이나 오류 메시지를 입력하면 pgvector의 코사인 유사도로 관련 문서와 티켓의 원문 구절을 찾아 보여줍니다.',
-  },
-  {
-    href: '/agent',
-    title: 'AI 장애 분석',
-    description: 'Gemini 에이전트는 함수 호출(Function Calling)로 티켓 상세·변경 이력을 조회하고, SOP와 유사 해결 티켓을 검색합니다. 수집한 출처를 인용해 확인된 사실, 원인 가설, 점검 순서를 분석 초안으로 정리합니다. 이 시연 환경에서는 모의 공급자로 도구 호출과 분석 흐름을 체험할 수 있습니다.',
-  },
-  { href: '/handovers', title: '교대 인수인계', description: '교대 회차별 티켓과 작업 기록을 검토하고, 인계조 확정과 인수조 확인을 남깁니다.' },
-]
-
 function About({ signedIn }: { signedIn: boolean }) {
-  return (
-    <section aria-labelledby="about-title">
-      <div className="surface">
-        <h1 id="about-title">IT 운영 지원 소개</h1>
-        <p>장애 접수부터 운영 절차 검색, 분석 초안 검토까지 한곳에서 진행합니다.</p>
-        {!signedIn && <a className="button" href="/login">로그인하고 체험하기</a>}
-      </div>
-      <div className="feature-grid">
-        {features.map(({ href, title, description }) => <article className="surface" key={href}>
-          <h2>{signedIn ? <a href={href}>{title}</a> : title}</h2>
-          <p>{description}</p>
-        </article>)}
-      </div>
-    </section>
-  )
+  return <AboutPage mode="operator" signedIn={signedIn} />
 }
 
 function TicketList() {
@@ -407,12 +378,7 @@ function App() {
       <header className="training-topbar"><strong>교육 시뮬레이션</strong><span>가상 운영 환경</span></header>
       <main className="training-shell" id="main-content" tabIndex={-1}>
         <ErrorNotice message={error} />
-        {path === '/about' ? <section className="surface">
-          <h1>장애 대응 실습 소개</h1>
-          <p>가상 데이터센터에서 이전 교대의 인계를 읽고, 티켓과 승인 SOP를 조사하고, 조치 결과를 다음 근무조에 전달합니다.</p>
-          <p>인계 확정 후 실습 평가에서 행동 기록과 판정 근거를 확인할 수 있습니다.</p>
-          <a className="button" href="/simulation">내 실습 열기</a>
-        </section> : <TrainingPage key={path} path={path} session={session} />}
+        {path === '/about' ? <AboutPage mode="trainee" signedIn /> : <TrainingPage key={path} path={path} session={session} />}
       </main>
     </div>
     {session.corpus_training === true && <Suspense fallback={null}><CompanionPet key={session.user.id} session={session} /></Suspense>}
