@@ -1,5 +1,7 @@
 # Ubuntu 배포와 복구
 
+Windows Docker Desktop·WSL2에서 실행하는 18087 교육 QA는 [로컬 QA 및 배포 런북](RUNBOOK.md)을 따른다.
+
 운영 조합은 `compose.yaml`과 `compose.prod.yaml`이다. Ubuntu 호스트에 Docker Engine과 Compose plugin을 설치하고 Docker 서비스 및 운영 도메인의 DNS를 확인한다. Nginx에만 80/443을 허용한다. 80은 HTTPS로 연결을 넘기고, PostgreSQL·FastAPI·worker는 Compose 내부 네트워크를 사용한다. 개발 조합은 `compose.override.yaml`을 사용하며 기본 접속 주소는 `http://127.0.0.1:8080`이다. [Ubuntu Docker Engine 설치](https://docs.docker.com/engine/install/ubuntu/)
 
 ## 초기 배포 및 업데이트

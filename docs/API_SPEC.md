@@ -3,7 +3,7 @@
 - 상태 · **통합 PRD 최종 후보 연계**. 교육 경로와 응답은 목표 계약이다.
 - 기본 경로 · `/api/v1`. 루트 `GET /health`는 별도다.
 - 제품 및 데이터 기준 · [통합 PRD 최종 후보](PRD-merged-draft.md) · [ERD](ERD.md)
-- 기존 계약과 구현 근거 · [운영 API](API.md) · [현행 갭 분석](architecture-gap-analysis.md)
+- 기존 계약과 구현 근거 · [운영 API](API.md) · [전환 전 아키텍처 분석](archive/architecture-gap-analysis.md)
 
 ## 1. 공통 규칙
 

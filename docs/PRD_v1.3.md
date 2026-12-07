@@ -2,7 +2,7 @@
 
 - 문서 상태: **설계 검토용(구현 전)**
 - 기준일: 2026-11-20 (Asia/Seoul)
-- 근거: 사용자와 합의한 PRD v1.2 및 `docs/architecture-gap-analysis.md`(Codex 정적 분석, dev `507a9ed`)
+- 근거: 사용자와 합의한 PRD v1.2 및 `docs/archive/architecture-gap-analysis.md`(Codex 정적 분석, dev `507a9ed`)
 - 연계 문서: [ERD.md](./ERD.md), [API_SPEC.md](./API_SPEC.md)
 - 표기: **확정** = 제품 요구사항, **제안** = 구현안(코드 검증 필요), **미확인** = 현행 실행/배포 확인 필요
 

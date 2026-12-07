@@ -52,6 +52,8 @@
 
 ## 전용 Compose에서 적재 및 검증
 
+Windows Docker Desktop·WSL2의 18087 교육 QA는 [로컬 QA 런북](RUNBOOK.md#windows-docker-desktop--wsl2)의 `Apply`로 기동하고 `Seed`로 자료를 적재한다. 다음 Bash 예시는 Ubuntu에서 별도 QA 프로젝트를 기동하고 코퍼스를 검증한다.
+
 아래 명령은 운영과 분리된 `polytech-qa-synthetic-corpus` 프로젝트, `polytech_training_corpus` DB 및 전용 DB·SOP 볼륨을 사용한다. 브라우저가 필요하면 Ubuntu에서 `http://127.0.0.1:18087/login`으로 접속해 교육 계정을 만든다.
 
 ```bash

@@ -2,7 +2,7 @@
 
 - 상태 · **통합 PRD 최종 후보 연계**. 필드 이름과 물리 제약은 구현 설계에서 확정한다.
 - 제품 기준 · [통합 PRD 최종 후보](PRD-merged-draft.md) · [API 계약](API_SPEC.md)
-- 기존 운영 자료 · [기존 PRD](PRD.md) · [현행 갭 분석](architecture-gap-analysis.md)
+- 기존 운영 자료 · [기존 PRD](PRD.md) · [전환 전 아키텍처 분석](archive/architecture-gap-analysis.md)
 - 모델링 원칙: **기존 운영용 테이블 재사용 우선**, 새 시뮬레이션 루트 추가, 실행별 격리, 레거시 행 보존
 
 ## 1. 기존 코드가 확인한 데이터 구조 (재사용)

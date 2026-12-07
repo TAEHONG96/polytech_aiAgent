@@ -30,6 +30,10 @@ COPY --from=build /web/dist /usr/share/nginx/html
 FROM static AS production
 COPY nginx/production.conf /etc/nginx/conf.d/default.conf
 
+FROM static AS local-training
+COPY nginx/local-training.conf /etc/nginx/conf.d/default.conf
+COPY nginx/training-signup.conf /etc/nginx/polytech/registration.conf
+
 FROM static AS tunnel-config
 COPY nginx/tunnel.conf /etc/nginx/conf.d/default.conf
 
