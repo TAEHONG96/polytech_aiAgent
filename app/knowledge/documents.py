@@ -104,7 +104,8 @@ def validate_upload(filename: str | None, content_type: str | None, payload: byt
 
 
 def register_sop(
-    db: Session, *, actor_id: UUID, filename: str | None, content_type: str | None, payload: bytes, title: str | None
+    db: Session, *, actor_id: UUID, filename: str | None, content_type: str | None, payload: bytes, title: str | None,
+    training_scenario_id: UUID | None = None,
 ) -> tuple[SopDocument, IndexJob]:
     name, mime = validate_upload(filename, content_type, payload)
     title = title.strip() if title is not None else Path(name).stem[:160]
@@ -115,15 +116,19 @@ def register_sop(
     document = SopDocument(
         id=uuid4(), title=title, filename=name, content_type=mime, content_sha256=digest,
         size_bytes=len(payload), created_by=actor_id, created_at=now, updated_at=now,
+        training_scenario_id=training_scenario_id, training_approved=training_scenario_id is not None,
     )
     db.add(document)
     try:
         db.flush()
     except IntegrityError as exc:
         db.rollback()
-        existing_id = db.scalar(select(SopDocument.id).where(SopDocument.content_sha256 == digest))
-        if existing_id is not None:
-            raise ApiError(409, "SOP_DUPLICATE", "같은 내용의 문서가 등록되어 있습니다.", {"id": str(existing_id)}) from exc
+        duplicate = db.execute(select(SopDocument.id, SopDocument.training_scenario_id).where(
+            SopDocument.content_sha256 == digest,
+        )).one_or_none()
+        if duplicate is not None:
+            details = {"id": str(duplicate.id)} if duplicate.training_scenario_id == training_scenario_id else None
+            raise ApiError(409, "SOP_DUPLICATE", "같은 내용의 문서가 등록되어 있습니다.", details) from exc
         raise
     job = IndexJob(
         id=document.id, sop_id=document.id, source_type=SourceType.SOP, status=IndexStatus.PENDING,

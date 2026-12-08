@@ -1,5 +1,6 @@
 import re
 from datetime import timedelta
+from hashlib import sha256
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
@@ -11,6 +12,7 @@ from app.agent.queue import ACTIVE_RUNS, utcnow
 from app.agent.schemas import RunStatus
 from app.auth import CurrentUser, WriteUser
 from app.companion.actions import UNSUPPORTED, action_scope, proposal_view
+from app.companion.post_support import situation
 from app.companion.routes import lock_chat, session_binding, turn_view
 from app.companion.service import require_trainee, scoped_context, scoped_result
 from app.companion.tutor import (
@@ -22,6 +24,9 @@ from app.companion.tutor_models import TutorOffer
 from app.companion.workflows import active_workflow
 from app.db import Database
 from app.http import ApiError
+from app.simulation.models import SimulationRun
+from app.simulation.post_support import collect
+from app.tickets import TicketStatus, ticket_by_id
 
 router = APIRouter(prefix="/companion/tutor", tags=["companion tutor"])
 TUTOR_MORE = re.compile(r"조금\s*더|더\s*알려|어디에서\s*확인|어디서\s*확인|자세하게\s*설명|추가\s*힌트")
@@ -72,8 +77,17 @@ def create_offer(body: OfferInput, db: Database, user: WriteUser, request: Reque
     if busy_work(db, user.id, request, now):
         return None
     scope = login_scope(request)
-    events = verified_events(db, user.id, context, body.tab_id, scope, body.events, now)
-    score, rules, fingerprint = intervention(events, body.active_seconds, now)
+    run = db.get(SimulationRun, context.run_id)
+    ticket = ticket_by_id(db, context.ticket_id, run_id=run.id)
+    snapshot = collect(db, ticket, user.id)
+    if snapshot and (run.status != "ACTIVE" or ticket.status in (TicketStatus.RESOLVED, TicketStatus.CLOSED)
+                     or snapshot.verification["status"] == "HEALTHY"):
+        return None
+    events = verified_events(db, user.id, context, body.tab_id, scope, body.events, now, snapshot=snapshot)
+    score, rules, fingerprint = intervention(events, body.active_seconds, now, post=snapshot is not None)
+    topic = situation(snapshot, rules) if snapshot else None
+    if topic:
+        fingerprint = sha256(repr((topic, snapshot.work_revision, snapshot.boot_id)).encode()).hexdigest()
     threshold, cooldown = FREQUENCIES[body.frequency]
     if score < threshold:
         return None
@@ -98,7 +112,7 @@ def create_offer(body: OfferInput, db: Database, user: WriteUser, request: Reque
     offer = TutorOffer(user_id=user.id, login_scope=scope, tab_id=body.tab_id, run_id=context.run_id,
         ticket_id=context.ticket_id, context=current_scope, created_at=now,
         data={"status": "OFFERED", "rules": rules, "score": score, "events": events, "fingerprint": fingerprint,
-              "history": [], "generations": []})
+              "history": [], "generations": [], **({"post_topic": topic} if topic else {})})
     log_event(offer, "OFFERED", now)
     db.add(offer)
     db.commit()

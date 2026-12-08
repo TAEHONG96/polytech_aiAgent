@@ -1,4 +1,6 @@
+import argparse
 import os
+from getpass import getpass
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -32,5 +34,25 @@ def bootstrap_operator() -> None:
             db.commit()
 
 
+def create_trainee(username: str) -> None:
+    username = username.strip().casefold()
+    if not 1 <= len(username) <= 64:
+        raise ValueError("Trainee username must be between 1 and 64 characters")
+    password = getpass("Trainee password: ")
+    if not 16 <= len(password) <= 256:
+        raise ValueError("Trainee password must be between 16 and 256 characters")
+    with Session(engine()) as db, db.begin():
+        if db.scalar(select(User.id).where(User.username == username)) is not None:
+            raise ValueError("This username is already in use")
+        db.add(User(username=username, display_name=username, password_hash=password_hasher.hash(password),
+                    role="trainee", is_active=True, created_at=datetime.now(timezone.utc)))
+
+
 if __name__ == "__main__":
-    bootstrap_operator()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--trainee", metavar="USERNAME")
+    args = parser.parse_args()
+    if args.trainee is None:
+        bootstrap_operator()
+    else:
+        create_trainee(args.trainee)

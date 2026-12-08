@@ -6,4 +6,5 @@ COPY tsconfig.json playwright*.config.ts ./
 COPY src ./src
 COPY e2e ./e2e
 COPY e2e-training ./e2e-training
+COPY e2e-post ./e2e-post
 COPY e2e-ops ./e2e-ops

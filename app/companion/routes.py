@@ -11,6 +11,7 @@ from app.agent.schemas import MAX_MESSAGE, RunStatus, clean_text
 from app.auth import SESSION_COOKIE, CurrentUser, WriteUser, csrf_value
 from app.companion.actions import action_scope, execution_command, log_action, proposal_view
 from app.companion.schemas import ActionDecision, ActionFeedback, ActionInvalidation, ChatInput, Hint, PageContext
+from app.companion.post_support import RESTRICTED
 from app.companion.service import CHAT_TTL, PAGE_LABELS, clear_transcript, require_trainee, scoped_context, scoped_result
 from app.companion.workflows import (
     ACTIVE as WORKFLOW_ACTIVE, WorkflowControl, active_workflow, after_feedback, effective_state,
@@ -101,11 +102,12 @@ def chat(body: ChatInput, db: Database, user: WriteUser, request: Request, respo
     message = clean_text(body.message, MAX_MESSAGE)
     metadata = {"conversation_id": str(body.conversation_id), "request_id": str(body.request_id),
                 "page_context": context.model_dump(mode="json"), "active_hint_id": valid_hint(body, facts)}
-    if body.action_view_id:
+    restricted = {"post_recovery": True} in facts and RESTRICTED.search(message)
+    if body.action_view_id and not restricted:
         metadata.update(action_view_id=str(body.action_view_id), action_session=session_binding(request))
         if kind := requested_workflow(message, context):
             metadata["workflow_kind"] = kind
-    if body.tutor_offer_id:
+    if body.tutor_offer_id and not restricted:
         from app.companion.tutor_routes import linked_workflow
 
         metadata.update(tutor_offer_id=str(body.tutor_offer_id), tutor_tab_id=str(body.tutor_tab_id))
@@ -131,7 +133,7 @@ def chat(body: ChatInput, db: Database, user: WriteUser, request: Request, respo
         AgentRun.requested_by == user.id, AgentRun.companion.is_not(None), AgentRun.created_at >= now - timedelta(minutes=1)))
     if count >= 8:
         raise ApiError(429, "CHAT_RATE_LIMIT", "키로 질문이 많습니다. 잠시 뒤 다시 시도하세요.")
-    if body.tutor_offer_id:
+    if body.tutor_offer_id and not restricted:
         from app.companion.tutor_routes import TUTOR_MORE, linked_offer, log_event, queue_hint
 
         offer, last_hint = linked_offer(db, user.id, request, body, now)

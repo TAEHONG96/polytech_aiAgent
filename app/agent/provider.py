@@ -65,6 +65,10 @@ class FakeGenerator:
 
     async def generate(self, contents: list[types.Content], config: types.GenerateContentConfig):
         request = json.loads(contents[0].parts[0].text)
+        if request.get("purpose") == "post_tutor_hint":
+            return reply(types.Part(text=json.dumps({"answer": request["choices"][0], "citation_keys": []}, ensure_ascii=False)))
+        if request.get("purpose") == "post_hypothesis_ranking":
+            return reply(types.Part(text=json.dumps({"first": next(iter(request["options"]))})))
         if request.get("purpose") == "workflow_plan":
             return reply(types.Part(text=json.dumps({"steps": request["allowed_steps"]})))
         if request.get("purpose") == "companion_tutor":

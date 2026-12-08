@@ -6,14 +6,19 @@ services:
   migrate:
     environment:
       APP_ENV: production
+      APP_POST_RECOVERY_ONLY: "1"
       APP_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       APP_ORIGIN: ${APP_ORIGIN:?Set the HTTPS APP_ORIGIN}
       APP_CSRF_SECRET: ${APP_CSRF_SECRET:?Set APP_CSRF_SECRET}
       APP_AUTH_USERNAME: ${APP_AUTH_USERNAME:-operator}
       APP_BOOTSTRAP_PASSWORD: ${APP_BOOTSTRAP_PASSWORD:?Set APP_BOOTSTRAP_PASSWORD}
+    command: ["sh", "-ec", "alembic upgrade head && python -m app.bootstrap && python -m app.simulation.seed_post_recovery"]
+    volumes:
+      - sop_files:/var/lib/polytech/sops
   api:
     environment:
       APP_ENV: production
+      APP_POST_RECOVERY_ONLY: "1"
       APP_TRAINING_REGISTRATION: "0"
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD}
       APP_ORIGIN: ${APP_ORIGIN:?Set the HTTPS APP_ORIGIN}
@@ -21,6 +26,7 @@ services:
       AGENT_PROVIDER: ${AGENT_PROVIDER:-gemini}
   worker:
     environment:
+      APP_POST_RECOVERY_ONLY: "1"
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD}
       AGENT_PROVIDER: ${AGENT_PROVIDER:-gemini}
   nginx:

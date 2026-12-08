@@ -19,7 +19,7 @@ from app.http import ApiError
 from app.knowledge.embedding import FakeEmbedder
 from app.knowledge.models import SopDocument, SourceType
 from app.knowledge.routes import SearchRequest, SearchResponse, SopDetail, SopPage, run_search, sop_detail, sop_original, sop_page
-from app.knowledge.search import incident_scope
+from app.knowledge.search import incident_scope, sop_scope
 from app.models import Ticket
 from app.settings import settings
 from app.simulation.access import OwnedRun, WritableRun
@@ -80,7 +80,7 @@ def training_sop(sop_id: UUID, db: Database, run: OwnedRun) -> SopDetail:
 
 @router.get("/sops/{sop_id}/original")
 def training_original(sop_id: UUID, db: Database, run: OwnedRun):
-    return sop_original(db, sop_id, approved=True)
+    return sop_original(db, sop_id, run_id=run.id)
 
 
 @router.post("/knowledge/search")
@@ -161,9 +161,14 @@ def evidence_allowed(db: Database, run_id: UUID, target: Ticket | None, item: di
     if kind == "SOP":
         expected_url = f"{prefix}/sops/{source_id}"
         matches = db.scalar(select(SopDocument.id).where(
-            SopDocument.id == source_id, SopDocument.training_approved.is_(True),
+            SopDocument.id == source_id, sop_scope(run_id),
         ))
     elif kind == "HISTORICAL_INCIDENT" and target is not None:
+        from app.simulation.post_support import observed_history, post_run
+        from app.simulation.models import SimulationRun
+        run = db.get(SimulationRun, run_id)
+        if post_run(db, run) and source_id not in {row.id for row in observed_history(db, target, run.user_id)}:
+            return False
         expected_url = f"{prefix}/tickets/{target.id}/incident-sources/{source_id}"
         matches = db.scalar(select(ScenarioIncident.id).where(
             ScenarioIncident.id == source_id, *incident_scope(target),

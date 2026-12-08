@@ -35,6 +35,16 @@ curl --fail --silent --show-error https://ops.example.org/health
 
 `migrate`의 종료 코드 0과 DB·API·worker의 health를 확인한다. 외부 `/health`의 본문은 `{"status":"ok"}`이고 외부 `/api/v1/ready`는 404다. 브라우저에서 로그인 후 직접 URL 새로고침, 티켓 조회, 검색, 인수인계 화면을 확인한다. Gemini 검증에는 합성 입력 한 건을 사용한다. 인증서 갱신 후에는 `dc exec -T nginx nginx -s reload`로 재로드한다. 로그는 `dc logs --since 15m nginx api worker`에서 요청 ID와 상태를 확인한다.
 
+VM용 Compose는 마이그레이션과 운영자 초기화 후 교육 시나리오 `demo-post-recovery` v1.0을 발행한다. 시나리오에는 회차마다 복제되는 티켓 템플릿 3건, 호스트 3대, 근무 슬롯 3개, 호스트 이력 4건과 전용 SOP 원본 6종이 포함된다. 시나리오 데이터는 PostgreSQL 볼륨, SOP 원본은 공용 SOP 볼륨에 저장된다. 워커가 기동한 뒤 SOP 검색 색인을 생성한다. 재기동 시 기존 ID와 원본을 확인한다.
+
+사용자 실습 목록, 시작 API 및 회차 접근에는 이 시나리오만 노출된다. 다른 시나리오와 회차는 DB에 보존된다. 숨겨진 회차가 진행 중이던 교육생이 POST 실습을 시작하면 기존 회차는 일시정지된다. 새 교육생은 VM에서 다음 명령으로 등록하고 터미널의 암호 프롬프트에 16자 이상의 비밀번호를 입력한다.
+
+```bash
+dc run --rm migrate python -m app.bootstrap --trainee trainee01
+```
+
+교육생으로 로그인한 뒤 실습 목록에 서버 부팅 복구 시나리오 한 건이 표시되는지 확인한다. 새 실습에서 티켓 3건을 열고 부팅 실패 티켓에 연결된 SOP 6건과 검색 결과를 확인한다.
+
 자동 배포 검증과 15분 Smoke 설치는 [Playwright 운영 Runbook](playwright-operations.md)을 따른다. 자동 배포 명령은 위 Compose 기동 및 준비 확인에 운영 읽기 Smoke와 격리 Fake Playwright 검증을 연동한다.
 
 ## 일관된 백업

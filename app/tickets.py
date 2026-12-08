@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query, Response
 from fastapi.encoders import jsonable_encoder
@@ -205,8 +205,21 @@ def record_event(db: Session, ticket: Ticket, actor_id: UUID, event_type: str, d
     return event
 
 
+def save_training_action(db: Session, ticket: Ticket, actor_id: UUID, event_type: str, details: dict,
+                         key: str, digest: str) -> TicketEvent:
+    ticket.version += 1
+    ticket.updated_at = datetime.now(timezone.utc)
+    event = record_event(db, ticket, actor_id, event_type, details, action_request_key=key, action_request_digest=digest)
+    sync_ticket_index(db, ticket)
+    db.flush()
+    db.refresh(event)
+    db.commit()
+    return event
+
+
 def apply_changes(
-    db: Session, ticket: Ticket, actor_id: UUID, event_type: str, fields: dict, *, reason: str | None = None
+    db: Session, ticket: Ticket, actor_id: UUID, event_type: str, fields: dict, *,
+    reason: str | None = None, event_context: dict | None = None,
 ) -> None:
     changes = {
         name: {"before": getattr(ticket, name), "after": value}
@@ -219,7 +232,7 @@ def apply_changes(
         setattr(ticket, name, change["after"])
     ticket.version += 1
     ticket.updated_at = datetime.now(timezone.utc)
-    details = {"changes": changes}
+    details = {"changes": changes, **(event_context or {})}
     if reason is not None:
         details["reason"] = reason
     record_event(db, ticket, actor_id, event_type, details)
@@ -319,9 +332,18 @@ def update_ticket(ticket_id: UUID, body: TicketUpdate, db: Database, user: Write
     return view(edit_ticket(db, user, ticket_id, body))
 
 
+def ensure_previous_training_record_readonly(db: Session, ticket: Ticket) -> None:
+    if ticket.simulation_run_id is not None:
+        from app.simulation.post_recovery import is_previous_ticket
+
+        if is_previous_ticket(db, ticket):
+            raise ApiError(409, "PREVIOUS_SHIFT_RECORD_READ_ONLY", "이전 근무조 완료 기록은 수정할 수 없습니다.")
+
+
 def edit_ticket(db: Session, user: User, ticket_id: UUID, body: TicketUpdate, run_id: UUID | None = None) -> Ticket:
     ticket = ticket_by_id(db, ticket_id, lock=True, run_id=run_id)
     ensure_editable(ticket, body.expected_version)
+    ensure_previous_training_record_readonly(db, ticket)
     fields = body.model_dump(exclude_unset=True, exclude={"expected_version"})
     if run_id is not None and "detected_at" in fields and fields["detected_at"] != ticket.detected_at:
         raise ApiError(422, "FIXED_TICKET_TIME", "실습 티켓의 발생 시각은 변경할 수 없습니다.")
@@ -337,6 +359,7 @@ def change_status(ticket_id: UUID, body: Transition, db: Database, user: WriteUs
 def transition_ticket(db: Session, user: User, ticket_id: UUID, body: Transition, run_id: UUID | None = None) -> Ticket:
     ticket = ticket_by_id(db, ticket_id, lock=True, run_id=run_id)
     ensure_editable(ticket, body.expected_version)
+    ensure_previous_training_record_readonly(db, ticket)
     if body.to_status not in TRANSITIONS[TicketStatus(ticket.status)]:
         raise ApiError(409, "INVALID_TRANSITION", "현재 상태에서 선택한 상태로 전환할 수 없습니다.")
     if body.to_status == TicketStatus.CLOSED and db.scalar(
@@ -344,12 +367,39 @@ def transition_ticket(db: Session, user: User, ticket_id: UUID, body: Transition
     ):
         raise ApiError(409, "TICKET_WORK_PENDING", "미완료 작업을 정리한 뒤 티켓을 종료하세요.")
     fields = {"status": body.to_status}
+    event_context = None
     if body.to_status == TicketStatus.RESOLVED:
+        if run_id is not None:
+            event_context = post_resolve_context(db, ticket, user.id)
         fields.update(resolution=body.resolution, resolved_at=datetime.now(timezone.utc))
     elif body.to_status == TicketStatus.IN_PROGRESS:
         fields.update(resolution=None, resolved_at=None)
-    apply_changes(db, ticket, user.id, "transitioned", fields, reason=body.reason)
+    apply_changes(db, ticket, user.id, "transitioned", fields, reason=body.reason, event_context=event_context)
     return ticket
+
+
+def post_resolve_context(db: Session, ticket: Ticket, actor_id: UUID) -> dict | None:
+    from app.simulation.post_recovery import for_ticket
+    from app.simulation.post_verification import assess
+
+    post = for_ticket(db, ticket)
+    if post is None:
+        return None
+    verification = assess(db, ticket, post)
+    if block := verification.resolve_block():
+        reason_code, message = block
+        # Transitions use expected_version rather than a client idempotency key.
+        # This reserved key satisfies the same durable rejection-event contract.
+        key = f"resolve:{uuid4()}"
+        event = save_training_action(db, ticket, actor_id, "action_rejected", {
+            "action_code": "RESOLVE_TICKET", "reason_code": reason_code, "state_changed": False,
+            "scope": {"host_key": post.host.host_key, "ticket_key": post.ticket_key},
+            "note": None, "result": {"message": message, "verification": verification.summary},
+        }, key, hashlib.sha256(key.encode()).hexdigest())
+        raise ApiError(409, "POST_RESOLVE_PRECONDITION_FAILED", message, {
+            "reason_code": reason_code, "action_id": str(event.id), "ticket_version": event.ticket_version,
+        })
+    return {"post_recovery": verification.record}
 
 
 @router.delete("/{ticket_id}", status_code=204)
@@ -361,6 +411,7 @@ def archive_ticket(
 
 def archive(db: Session, user: User, ticket_id: UUID, expected_version: int, run_id: UUID | None = None) -> None:
     ticket = ticket_by_id(db, ticket_id, lock=True, run_id=run_id)
+    ensure_previous_training_record_readonly(db, ticket)
     if ticket.archived_at is not None:
         return
     check_version(ticket, expected_version)

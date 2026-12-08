@@ -10,6 +10,7 @@ from sqlalchemy import select
 from app.agent.models import AgentRun
 from app.agent.schemas import RunStatus, StrictInput
 from app.auth import SESSION_COOKIE, csrf_value
+from app.companion.post_support import POST_WEIGHTS, intervention_events
 from app.companion.schemas import PageContext
 from app.models import TicketEvent
 
@@ -79,7 +80,7 @@ def read_search_receipt(value, user_id, context, tab_id, login_scope, now):
     return None
 
 
-def verified_events(db, user_id, context, tab_id, login_scope, inputs, now):
+def verified_events(db, user_id, context, tab_id, login_scope, inputs, now, *, snapshot=None):
     from app.knowledge.routes import sop_detail
     from app.http import ApiError
     from app.simulation.resources import evidence_allowed
@@ -109,6 +110,8 @@ def verified_events(db, user_id, context, tab_id, login_scope, inputs, now):
                 if work.companion or work.status != expected or not work.finished_at:
                     continue
                 at = work.finished_at
+                if snapshot is not None and expected == RunStatus.FAILED:
+                    continue
                 if expected == RunStatus.SUCCEEDED:
                     detail["related_sop_ids"] = list(dict.fromkeys(
                         entry["source_id"] for entry in (work.result or {}).get("evidence", [])
@@ -132,8 +135,18 @@ def verified_events(db, user_id, context, tab_id, login_scope, inputs, now):
             approved_sops.add(item.id)
         elif item.kind == "TICKET_PROGRESS":
             continue  # Use the authoritative ticket event below.
+        if snapshot is not None and item.kind == "SOP_OPENED":
+            continue  # Only a stored VIEWED activity is a learning signal for this scenario.
         if now - RECENT <= at <= now:
             events[(item.kind, str(item.id))] = {"kind": item.kind, "id": str(item.id), "at": at.isoformat(), **detail}
+    if snapshot is not None:
+        for row in snapshot.learning:
+            if row.kind == "SOP" and row.activity == "VIEWED":
+                events[("SOP_OPENED", str(row.source_id))] = {
+                    "kind": "SOP_OPENED", "id": str(row.source_id), "at": row.occurred_at.isoformat(),
+                }
+        return [*events.values(), *intervention_events(snapshot, now, RECENT)]
+
     progress = db.scalar(select(TicketEvent).where(
         TicketEvent.simulation_run_id == context.run_id, TicketEvent.ticket_id == context.ticket_id,
         TicketEvent.actor_id == user_id, TicketEvent.event_type.in_(PROGRESS), TicketEvent.created_at >= now - RECENT,
@@ -143,16 +156,22 @@ def verified_events(db, user_id, context, tab_id, login_scope, inputs, now):
     return sorted(events.values(), key=lambda event: event["at"])[-40:]
 
 
-def intervention(events, active_seconds, now):
+def intervention(events, active_seconds, now, *, post=False):
     recent = [(event, datetime.fromisoformat(event["at"])) for event in events]
     recent = [event for event, at in sorted(recent, key=lambda entry: entry[1]) if now - RECENT <= at <= now]
-    searches = [event for event in recent if event["kind"] == "SOP_SEARCH_COMPLETED"
+    progress_kinds = {"TICKET_PROGRESS", "WORKFLOW_STEP_COMPLETED"}
+    relevant = recent
+    if post:
+        last_progress = max((event["at"] for event in recent if event["kind"] == "TICKET_PROGRESS"), default=None)
+        if last_progress:
+            relevant = [event for event in recent if event["at"] > last_progress]
+    searches = [event for event in relevant if event["kind"] == "SOP_SEARCH_COMPLETED"
                 and datetime.fromisoformat(event["at"]) >= now - SEARCH_WINDOW]
-    analysis = [event for event in recent if event["kind"] in {"ANALYSIS_COMPLETED", "ANALYSIS_FAILED"}]
+    analysis = [event for event in relevant if event["kind"] in {"ANALYSIS_COMPLETED", "ANALYSIS_FAILED"}]
     ref = next((event for event in reversed(analysis) if event["kind"] == "ANALYSIS_COMPLETED"
                 and event.get("related_sop_ids")), None)
     opened = {event["id"] for event in recent if event["kind"] == "SOP_OPENED"}
-    progress = any(event["kind"] in {"TICKET_PROGRESS", "WORKFLOW_STEP_COMPLETED"}
+    progress = any(event["kind"] in progress_kinds
                    and now - datetime.fromisoformat(event["at"]) < timedelta(seconds=IDLE_SECONDS) for event in recent)
     evidence = {}
     if len(searches) >= 2 and all(event["count"] == 0 for event in searches[-2:]):
@@ -163,7 +182,14 @@ def intervention(events, active_seconds, now):
         evidence["sop_not_observed"] = [ref["id"]]
     if active_seconds >= IDLE_SECONDS and not progress:
         evidence["no_progress"] = []
-    score = sum(WEIGHTS[rule] for rule in evidence)
+    if post:
+        if progress:
+            return 0, {}, ""
+        for event in relevant:
+            if event["kind"] == "POST_REPETITION":
+                evidence[event["rule"]] = [event["id"]]
+    weights = {**WEIGHTS, **POST_WEIGHTS} if post else WEIGHTS
+    score = sum(weights[rule] for rule in evidence)
     # Elapsed time alone must not make a previously offered issue new.
     fingerprint = sha256(repr([(rule, ids) for rule, ids in evidence.items() if ids]).encode()).hexdigest()
     return score, evidence, fingerprint

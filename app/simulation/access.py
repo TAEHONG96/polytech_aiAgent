@@ -9,14 +9,27 @@ from app.auth import CurrentUser, WriteUser
 from app.db import Database
 from app.http import ApiError
 from app.models import User
-from app.simulation.models import SimulationRun
+from app.settings import settings
+from app.simulation.models import Scenario, SimulationRun
+from app.simulation.post_recovery import SCENARIO
+
+
+def post_recovery_scenario():
+    key, version = SCENARIO
+    return (Scenario.scenario_key == key) & (Scenario.version == version)
+
+
+def visible_runs(statement):
+    if settings().post_recovery_only:
+        statement = statement.where(SimulationRun.scenario_id.in_(select(Scenario.id).where(post_recovery_scenario())))
+    return statement
 
 
 def find_run(db: Session, run_id: UUID, user_id: UUID, *, write: bool = False, lock: bool = False) -> SimulationRun:
     statement = select(SimulationRun).where(SimulationRun.id == run_id, SimulationRun.user_id == user_id)
     if write or lock:
         statement = statement.with_for_update()
-    run = db.scalar(statement)
+    run = db.scalar(visible_runs(statement))
     if run is None:
         raise ApiError(404, "SIMULATION_RUN_NOT_FOUND", "실습 실행을 찾을 수 없습니다.")
     if write and run.status != "ACTIVE":

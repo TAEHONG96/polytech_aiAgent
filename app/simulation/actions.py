@@ -1,6 +1,5 @@
 import hashlib
 import json
-from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
@@ -12,21 +11,32 @@ from app.agent.schemas import StrictInput
 from app.db import Database
 from app.handover.ticket_routes import operations
 from app.http import ApiError
-from app.knowledge.indexing import sync_ticket_index
 from app.models import Ticket, TicketEvent
 from app.simulation.access import OwnedRun, WritableRun
 from app.simulation.bmc_actions import BMC_SCENARIO, BMC_VERSION, bmc_options
-from app.simulation.corpus_actions import SCENARIOS as CORPUS_SCENARIOS, diagnosis, options as corpus_options
+from app.simulation.corpus_actions import SCENARIOS as CORPUS_SCENARIOS, change, diagnosis, inspect, options as corpus_options
 from app.simulation.guided_actions import GUIDED_SCENARIOS, GUIDED_VERSION, guided_options
 from app.simulation.learning import learning_source
-from app.simulation.models import LearningEvent, Scenario, ScenarioHost, SimulationRunHost
+from app.simulation.models import LearningEvent, Scenario, ScenarioHost, ScenarioTicketTemplate, SimulationRunHost
 from app.simulation.network_actions import NETWORK_SCENARIO, NETWORK_VERSION, network_options
+from app.simulation.post_evidence import EVALUATION_AUDIT, public_event_details
+from app.simulation import post_recovery
 from app.simulation.routes import StartKey
-from app.tickets import Note, Version, ensure_editable, record_event, ticket_by_id
+from app.tickets import Note, TicketStatus, Version, ensure_editable, save_training_action, ticket_by_id
 
 router = APIRouter(prefix="/simulation-runs/{run_id}", tags=["training activity"])
 ACTION = "virtual_action_performed"
 MEMO = "training_note"
+REJECTED = "action_rejected"
+POST_STATE_CHANGES = frozenset({"POWER_OFF", "POWER_ON", "ISOLATE_POWER", "RESTORE_POWER", "RESEAT_DIMM", "REPLACE_DIMM"})
+
+
+def post_state_change_block(ticket: Ticket, code: str) -> post_recovery.Denial | None:
+    if ticket.status in (TicketStatus.RESOLVED, TicketStatus.CLOSED) and code in POST_STATE_CHANGES:
+        return post_recovery.Denial(
+            "POST_TICKET_REOPEN_REQUIRED", "장비 상태를 변경하려면 티켓을 진행 중으로 되돌리세요.", educational=False,
+        )
+    return None
 
 
 class ActionInput(StrictInput):
@@ -45,6 +55,23 @@ def run_host(db: Database, ticket: Ticket) -> SimulationRunHost:
 
 def rules(db: Database, ticket: Ticket, host: SimulationRunHost) -> dict:
     scenario = db.get(Scenario, ticket.scenario_id)
+    if post_recovery.is_post_recovery(scenario) and ticket.scenario_ticket_template_id:
+        template = db.get(ScenarioTicketTemplate, ticket.scenario_ticket_template_id)
+        if template.template_key == post_recovery.NETWORK_TICKET:
+            return {
+                "COMPARE_PORT_COUNTERS": inspect(
+                    "포트 카운터 표본 확인", "티켓의 로컬 CRC 표본은 확보되어 있고 상대편 표본은 아직 없습니다.",
+                    outcome="MISSING_DATA", set={"ports_reviewed": True},
+                    observations=[{"label": "이전 근무조 관측", "value": template.initial_ticket["description"]},
+                                  {"label": "동일 구간 상대편 표본", "value": None}],
+                    unconfirmed=["상대편 포트 오류 증분 및 서비스 영향"],
+                ),
+                "REQUEST_PEER_MEASUREMENT": change(
+                    "상대편 표본 요청", "가상 후속 요청을 기록했습니다. 상대편 표본 제공을 기다립니다.",
+                    requires={"ports_reviewed": True}, blocked="먼저 포트 카운터 표본의 누락을 확인하세요.",
+                    outcome="REQUEST_RECORDED", unconfirmed=["상대편 표본과 서비스 영향"],
+                ),
+            }
     catalog = scenario.config.get("action_catalog", [])
     asset = host.state.get("asset_kind")
     guided = scenario.scenario_key in GUIDED_SCENARIOS and scenario.version == GUIDED_VERSION
@@ -90,10 +117,10 @@ def blocking_reason(state: dict, rule: dict) -> str | None:
 
 
 def receipt(event: TicketEvent) -> dict:
-    actual = event.event_type == ACTION
+    kind, status = {ACTION: ("ACTION", "COMPLETED"), MEMO: ("NOTE", "RECORDED"),
+                    REJECTED: ("REJECTION", "REJECTED")}[event.event_type]
     return {
-        "action_id": event.id, "action_code": event.details["action_code"],
-        "kind": "ACTION" if actual else "NOTE", "status": "COMPLETED" if actual else "RECORDED",
+        "action_id": event.id, "action_code": event.details["action_code"], "kind": kind, "status": status,
         "actor_id": event.actor_id, "occurred_at": event.created_at, "event_sequence": event.event_sequence,
         "ticket_version": event.ticket_version, "note": event.details["note"], "result": event.details["result"],
     }
@@ -105,17 +132,43 @@ def actions(ticket_id: UUID, db: Database, run: OwnedRun) -> dict:
     host = run_host(db, ticket)
     events = db.scalars(select(TicketEvent).where(
         TicketEvent.simulation_run_id == run.id, TicketEvent.ticket_id == ticket.id,
-        TicketEvent.event_type.in_((ACTION, MEMO)),
+        TicketEvent.event_type.in_((ACTION, MEMO, REJECTED)),
     ).order_by(TicketEvent.event_sequence)).all()
+    editable = run.status == "ACTIVE" and ticket.archived_at is None
     completed = {event.details["action_code"] for event in events if event.event_type == ACTION}
     catalog = []
-    for code, (label, rule) in rules(db, ticket, host).items():
+    post = post_recovery.for_ticket(db, ticket, host)
+    if post:
+        defaults = {"VERIFY_WORK_APPROVAL": {"approval_id": post_recovery.APPROVAL_ID},
+                    "VERIFY_TARGET_ASSET": post.target}
+        slots = [entry["slot"] for entry in post.profile["memory"]["slots"]]
+        for code, (label, group) in post_recovery.ACTIONS.items():
+            reason = post_state_change_block(ticket, code) or post.blocked(code, {})
+            catalog.append({"action_code": code, "label": label, "group": group,
+                            "parameters": defaults.get(code, {}),
+                            "input_fields": post_recovery.FIELDS.get(code, {}),
+                            **({"input_options": {"slot": slots}} if "slot" in post_recovery.FIELDS.get(code, {}) else {}),
+                            "available": editable and reason is None, "blocked_reason": reason.message if reason else None,
+                            "repeatable": True, "requires_note": False})
+    previous_ticket = post_recovery.is_previous_ticket(db, ticket)
+    if previous_ticket:
+        catalog.append({"action_code": post_recovery.CONFIRM_PREVIOUS, "label": "이전 근무조 완료 기록 확인",
+                        "parameters": {}, "available": editable and post_recovery.CONFIRM_PREVIOUS not in completed,
+                        "blocked_reason": None, "repeatable": False, "requires_note": False})
+    for code, (label, rule) in ({} if previous_ticket else rules(db, ticket, host)).items():
         reason = ("이미 수행한 조치입니다." if rule.get("once") and code in completed else blocking_reason(host.state, rule))
         catalog.append({"action_code": code, "label": label, "parameters": rule.get("parameter", {}),
-                        "available": run.status == "ACTIVE" and ticket.archived_at is None and reason is None,
+                        "available": editable and reason is None,
                         "blocked_reason": reason, "repeatable": rule.get("repeatable", False),
                         "requires_note": rule.get("requires_note", False)})
     return {"items": operations(db, ticket)["work"], "catalog": catalog, "activity": [receipt(event) for event in events]}
+
+
+def rejected_error(event: TicketEvent) -> ApiError:
+    return ApiError(409, "ACTION_PRECONDITION_FAILED", event.details["result"]["message"], {
+        "reason_code": event.details["reason_code"], "action_id": str(event.id),
+        "ticket_version": event.ticket_version,
+    })
 
 
 @router.post("/tickets/{ticket_id}/actions", status_code=201)
@@ -130,17 +183,61 @@ def perform(ticket_id: UUID, body: ActionInput, key: StartKey, response: Respons
     if previous is not None:
         if previous.action_request_digest != digest:
             raise ApiError(409, "IDEMPOTENCY_KEY_REUSED", "같은 키에 다른 조치 요청을 사용할 수 없습니다.")
+        if previous.event_type == REJECTED:
+            raise rejected_error(previous)
         response.status_code = 200
         return receipt(previous)
 
     ensure_editable(ticket, body.expected_version if body.expected_version is not None else ticket.version)
     parameters = body.parameters
-    if body.action_code == "CUSTOM_NOTE":
+    if post_recovery.is_previous_ticket(db, ticket):
+        if body.action_code != post_recovery.CONFIRM_PREVIOUS or parameters or body.note:
+            raise ApiError(422, "ACTION_NOT_AVAILABLE", "이전 근무조 티켓은 완료 기록 확인만 지원합니다.")
+        already_seen = db.scalar(select(TicketEvent.id).where(
+            TicketEvent.ticket_id == ticket.id, TicketEvent.event_type == ACTION,
+            TicketEvent.details["action_code"].astext == post_recovery.CONFIRM_PREVIOUS,
+        ))
+        if already_seen:
+            raise ApiError(409, "ACTION_ALREADY_PERFORMED", "이전 근무조 완료 기록을 이미 확인했습니다.")
+        event_type = ACTION
+        result = {"outcome": "PREVIOUS_STATUS_CONFIRMED", "status": ticket.status,
+                  "message": "이전 근무조의 완료 및 검증 기록을 확인했습니다."}
+    elif body.action_code == "CUSTOM_NOTE":
         if not body.note or parameters:
             raise ApiError(422, "INVALID_ACTION_PARAMETERS", "자유 메모 내용만 입력하세요.")
         event_type, result = MEMO, None
     else:
         host = run_host(db, ticket)
+        post = post_recovery.for_ticket(db, ticket, host)
+        if post and (body.action_code in post_recovery.ACTIONS or body.action_code in post_recovery.ACTION_ALIASES):
+            if not post_recovery.valid_parameters(body.action_code, parameters):
+                raise ApiError(422, "INVALID_ACTION_PARAMETERS", "조치 입력 항목과 형식을 확인하세요.")
+            if denial := post_state_change_block(ticket, body.action_code):
+                raise ApiError(409, denial.code, denial.message)
+            plan = post.apply(body.action_code, parameters)
+            if isinstance(plan, post_recovery.Denial):
+                if not plan.educational:
+                    raise ApiError(409, plan.code, plan.message)
+                event = save_training_action(db, ticket, run.user_id, REJECTED, {
+                    "action_code": body.action_code, "reason_code": plan.code, "state_changed": False,
+                    "scope": {"host_key": post.host.host_key, "ticket_key": post.ticket_key},
+                    EVALUATION_AUDIT: {"parameters": parameters,
+                                       "physical_session_id": (post.state["physical_session"] or {}).get("id")},
+                    "note": None, "result": {"message": plan.message},
+                }, key, digest)
+                # The rejection is durable before the HTTP error is raised.
+                raise rejected_error(event)
+            changes, result = plan
+            if changes:
+                host.state = {**host.state, post_recovery.RUNTIME: {**post.state, **changes}}
+            audit = {field: result.pop(field) for field in (
+                "physical_session_id", "physical_context", "compatibility_context", "boot_context",
+            ) if field in result}
+            return receipt(save_training_action(db, ticket, run.user_id, ACTION, {
+                "action_code": body.action_code, "parameters": parameters, "note": body.note, "result": result,
+                **({EVALUATION_AUDIT: audit} if audit else {}),
+            }, key, digest))
+
         entry = rules(db, ticket, host).get(body.action_code)
         if entry is None:
             raise ApiError(422, "ACTION_NOT_AVAILABLE", "이 호스트의 시나리오 조치를 선택하세요.")
@@ -165,17 +262,9 @@ def perform(ticket_id: UUID, body: ActionInput, key: StartKey, response: Respons
         result.update({field: rule[field] for field in ("diagnostic_status", "error_code", "outcome", "observations", "unconfirmed")
                        if field in rule})
 
-    ticket.version += 1
-    ticket.updated_at = datetime.now(timezone.utc)
-    event = record_event(db, ticket, run.user_id, event_type, {
+    return receipt(save_training_action(db, ticket, run.user_id, event_type, {
         "action_code": body.action_code, "parameters": parameters, "note": body.note, "result": result,
-    }, action_request_key=key, action_request_digest=digest)
-    sync_ticket_index(db, ticket)
-    db.flush()
-    db.refresh(event)
-    output = receipt(event)
-    db.commit()
-    return output
+    }, key, digest))
 
 
 @router.get("/events")
@@ -186,7 +275,7 @@ def timeline(db: Database, run: OwnedRun, after_sequence: Annotated[int, Query(g
     ).order_by(TicketEvent.event_sequence).limit(limit + 1)))
     page = [{"id": event.id, "ticket_id": event.ticket_id, "event_type": event.event_type,
              "event_sequence": event.event_sequence, "occurred_at": event.created_at, "actor_id": event.actor_id,
-             "payload": event.details} for event in events]
+             "payload": public_event_details(event.details)} for event in events]
     learning = db.execute(select(LearningEvent, Ticket).join(Ticket, Ticket.id == LearningEvent.ticket_id).where(
         LearningEvent.simulation_run_id == run.id, Ticket.simulation_run_id == run.id,
         LearningEvent.event_sequence > after_sequence,

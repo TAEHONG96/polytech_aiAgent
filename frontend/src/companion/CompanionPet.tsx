@@ -11,7 +11,7 @@ import { distance, movementArea, releaseVelocity, throwMotion } from './companio
 import type { DragSample } from './companion-movement'
 import { useCompanionContextStore } from './companion-context'
 import type { CompanionPageContext } from './companion-context'
-import { contextEvents, createHintHistory, hintScope, isContextHintId, selectHints } from './companion-hints'
+import { contextEvents, createHintHistory, hintScope, stopPostHints, isContextHintId, selectHints } from './companion-hints'
 import type { TutorFeedback, TutorPreference } from './companion-hints'
 import { sendTutorFeedback, useAdaptiveTutor } from './companion-tutor'
 import './companion.css'
@@ -150,7 +150,7 @@ export default function CompanionPet({ session }: { session: Session }) {
     function evaluate(manual = false) {
       const current = context?.getCurrentPageContext()
       const active = pet.getActiveHint()
-      if (active && (!current || active.hint.scope !== hintScope(current)
+      if (active && (!current || active.hint.scope !== hintScope(current) || stopPostHints(current)
         || (active.hint.id === 'SOP_SEARCH_EMPTY' && current.resources.search?.phase !== 'empty')
         || (active.hint.id === 'ANALYSIS_COMPLETED' && current.resources.analysis?.phase !== 'ready'))) pet.dismissHint()
       if (!current) return
