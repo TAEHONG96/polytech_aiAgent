@@ -9,7 +9,7 @@ import { useCompanionPart } from './companion/companion-context'
 import { tutorTabId } from './companion/companion-tutor'
 import { TrainingEvaluation, TrainingHandover } from './training-evaluation'
 import { trainingSourceHref } from './training-source'
-import { Badge, Feedback, Priority, TicketStatus } from './ui'
+import { Badge, ErrorNotice, Feedback, Priority, TicketStatus } from './ui'
 
 const kst = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'short',
@@ -96,7 +96,8 @@ function useSectionFocus(ready: boolean) {
 
 export function TrainingWorkspace({ runId, ticketId, session }: { runId: string; ticketId?: string; session: Session }) {
   const base = '/simulation-runs/' + runId
-  const { data: run, error } = useResource<Run>(base)
+  const [revision, setRevision] = useState(0)
+  const { data: run, error } = useResource<Run>(base, revision)
   useCompanionPart('run', { phase: error ? 'error' : run ? 'ready' : 'loading', status: run?.status, scenario: run?.scenario.key })
   return <>
     <nav className="training-nav training-breadcrumbs" aria-label="실습 탐색">
@@ -104,7 +105,7 @@ export function TrainingWorkspace({ runId, ticketId, session }: { runId: string;
       <a href={base}>근무·티켓 목록</a><a href={base + '#outgoing'}>발신 인계</a>
       {run?.status === 'COMPLETED' && <a href={base + '#evaluation'}>평가 결과</a>}
     </>}</nav>
-    {error && <p role="alert">{error}</p>}
+    <ErrorNotice message={error} onRetry={() => setRevision(value => value + 1)} />
     {!run && !error && <p role="status">실습을 불러오는 중입니다.</p>}
     {run?.status === 'PAUSED' && <p className="notice">일시정지된 실습입니다. <a href="/simulation">내 실습에서 이어서 진행</a></p>}
     {run && (ticketId ? <TicketWorkspace base={base} ticketId={ticketId} run={run} session={session} />
@@ -196,7 +197,7 @@ function TicketWorkspace({ base, ticketId, run, session }: { base: string; ticke
     number: ticket.data?.number, status: ticket.data?.status, severity: ticket.data?.severity,
     origin: ticket.data?.training_origin, kind: host?.state.asset_kind })
   useSectionFocus(!!ticket.data)
-  if (ticket.error) return <p role="alert">{ticket.error}</p>
+  if (ticket.error) return <ErrorNotice message={ticket.error} onRetry={() => setVersion(v => v + 1)} />
   if (!ticket.data) return <p role="status">티켓을 불러오는 중입니다.</p>
   const current = { ...ticket.data, version: Math.max(ticket.data.version, latestVersion) }
   const asset = host?.state.asset_kind
@@ -305,14 +306,21 @@ function TrainingTransition({ path, ticket, session, onVersion }: {
 
   async function transition(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy) return
     const form = event.currentTarget
     const data = new FormData(form)
+    const reason = String(data.get('reason') ?? '').trim()
+    const resolution = String(data.get('resolution') ?? '').trim()
+    if (!reason || (target === 'resolved' && !resolution)) {
+      setError('변경 사유(해결 시 해결 요약 포함)를 공백 없이 입력하세요.')
+      return
+    }
     setBusy(true)
     setError('')
     try {
       const saved = await api<TrainingTicket>(path + '/transitions', {
         method: 'POST', body: JSON.stringify({ expected_version: ticket.version, to_status: target,
-          reason: data.get('reason'), resolution: target === 'resolved' ? data.get('resolution') : undefined }),
+          reason, resolution: target === 'resolved' ? resolution : undefined }),
       }, session.csrf_token)
       form.reset()
       setTarget('')
@@ -363,9 +371,17 @@ function RunTimeline({ base, titles }: { base: string; titles: Record<string, st
   </details>
 }
 
+const trainingSearchSamples = [
+  '메모리 ECC 오류 재진단',
+  '스토리지 응답 지연 점검',
+  'BMC 관리망 연결 실패',
+]
+
 function Knowledge({ base, ticketId, session, readOnly = false, initialQuery = '' }: {
   base: string; ticketId?: string; session: Session; readOnly?: boolean; initialQuery?: string
 }) {
+  const [query, setQuery] = useState(() => initialQuery.replace(/\s+/g, ' ').trim().slice(0, 300))
+  const [kind, setKind] = useState<'SOP' | 'CASE'>('SOP')
   const [hits, setHits] = useState<Hit[]>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
@@ -376,14 +392,17 @@ function Knowledge({ base, ticketId, session, readOnly = false, initialQuery = '
   useEffect(() => () => request.current?.abort(), [])
   useCompanionPart('search', submitted && { ...submitted, tutorReceipt,
     phase: error ? 'error' : pending || !hits ? 'loading' : hits.length ? 'ready' : 'empty' })
-  async function search(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const input = new FormData(event.currentTarget)
-    const kind = input.get('kind')
+  async function runSearch(rawQuery: string, selectedKind: 'SOP' | 'CASE') {
+    if (pending) return
+    const trimmed = rawQuery.trim()
+    if (!trimmed) {
+      setError('검색어를 입력하세요. 공백만으로는 검색할 수 없습니다.')
+      return
+    }
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
-    setSubmitted(previous => ({ kind: kind === 'SOP' ? 'sop' : 'case', request: (previous?.request ?? 0) + 1 }))
+    setSubmitted(previous => ({ kind: selectedKind === 'SOP' ? 'sop' : 'case', request: (previous?.request ?? 0) + 1 }))
     setError('')
     setHits(undefined)
     setTutorReceipt(undefined)
@@ -392,9 +411,9 @@ function Knowledge({ base, ticketId, session, readOnly = false, initialQuery = '
     try {
       const response = await api<{ results: Hit[]; tutor_receipt?: string; search_mode?: 'semantic' | 'keyword' }>(base + '/knowledge/search', {
         method: 'POST', signal: controller.signal, body: JSON.stringify({
-          query: input.get('query'), source_types: kind === 'SOP' ? ['SOP'] : ticketId ? ['TICKET', 'INCIDENT'] : ['TICKET'],
+          query: trimmed, source_types: selectedKind === 'SOP' ? ['SOP'] : ticketId ? ['TICKET', 'INCIDENT'] : ['TICKET'],
           ticket_id: ticketId,
-          tutor_tab_id: session.corpus_training && ticketId && kind === 'SOP' ? tutorTabId() : undefined,
+          tutor_tab_id: session.corpus_training && ticketId && selectedKind === 'SOP' ? tutorTabId() : undefined,
         }),
       }, session.csrf_token)
       if (!controller.signal.aborted) {
@@ -408,17 +427,30 @@ function Knowledge({ base, ticketId, session, readOnly = false, initialQuery = '
       if (!controller.signal.aborted) setPending(false)
     }
   }
+  function search(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void runSearch(query, kind)
+  }
   return <section id="knowledge" className="surface" tabIndex={-1}>
     <h2>SOP·유사 장애 검색</h2>
-    {error && <p role="alert">{error}</p>}
+    <div className="sample-prompts" role="group" aria-label="예시 검색어">
+      <span className="meta">빠른 예시:</span>
+      {trainingSearchSamples.map(sample => (
+        <button key={sample} type="button" className="secondary sample-chip" disabled={pending}
+          onClick={() => { setQuery(sample); void runSearch(sample, kind) }}>{sample}</button>
+      ))}
+    </div>
+    <ErrorNotice message={error} />
     <form onSubmit={search} className="training-search">
       <div><label htmlFor="training-source-kind">자료 유형</label>
-        <select id="training-source-kind" name="kind"><option value="SOP">승인 SOP</option><option value="CASE">유사 장애</option></select></div>
-      <label>검색어<input name="query" data-companion-anchor="sop-query" maxLength={300} required defaultValue={initialQuery.replace(/\s+/g, ' ').trim().slice(0, 300)}
-        placeholder="예: 메모리 ECC 오류 재진단" /></label>
+        <select id="training-source-kind" name="kind" value={kind} onChange={e => setKind(e.target.value as 'SOP' | 'CASE')}>
+          <option value="SOP">승인 SOP</option><option value="CASE">유사 장애</option>
+        </select></div>
+      <label>검색어<input name="query" data-companion-anchor="sop-query" maxLength={300} required value={query}
+        onChange={e => setQuery(e.target.value)} placeholder="예: 메모리 ECC 오류 재진단" /></label>
       <button disabled={pending} data-companion-anchor="search-sop">{pending ? '검색 중…' : '검색'}</button>
     </form>
-    {pending && <p role="status">검색 중입니다.</p>}
+    {pending && <p role="status">승인 SOP와 과거 사례를 검색 중입니다…</p>}
     {keywordSearch && <p className="meta">Gemini 임베딩 연결이 지연되어 기존 자료에서 키워드로 검색했어요.</p>}
     {hits && (hits.length ? <><p role="status">검색 후보 {hits.length}건입니다. 판단에 사용하기 전에 실제 증상과 출처를 비교하세요.</p>
       <ul className="training-materials">{hits.map((hit, index) => (<li key={`${hit.source_id}-${index}`}>
@@ -486,8 +518,15 @@ function LearningControl({ path, kind, sourceId, session }: {
   </div>
 }
 
+const trainingAnalysisSamples = [
+  { label: '원인·점검 순서 추천', question: '이 티켓의 가능한 원인과 우선 점검 순서를 알려줘' },
+  { label: 'SOP·이력 기준 재진단', question: '동일 호스트 과거 장애와 승인 SOP를 기준으로 재진단 기준을 정리해줘' },
+  { label: '교대 인계 요약 초안', question: '다음 근무조에 인계할 핵심 확인 사항과 주의점을 요약해줘' },
+]
+
 function TrainingAnalysis({ base, path, session, readOnly }: { base: string; path: string; session: Session; readOnly: boolean }) {
   const [analysisId, setId] = useState(() => new URLSearchParams(window.location.search).get('analysis'))
+  const [question, setQuestion] = useState('')
   const [analysis, setAnalysis] = useState<Analysis>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
@@ -515,14 +554,18 @@ function TrainingAnalysis({ base, path, session, readOnly }: { base: string; pat
     void poll()
     return () => { controller.abort(); clearTimeout(timer) }
   }, [analysisId, base, path])
-  async function analyze(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const message = new FormData(event.currentTarget).get('question')
+  async function startAnalysis(rawQuestion: string) {
+    if (pending || active) return
+    const trimmed = rawQuestion.trim()
+    if (!trimmed) {
+      setError('분석할 질문을 입력하세요. 공백만 입력할 수 없습니다.')
+      return
+    }
     setPending(true)
     setError('')
     try {
       const queued = await api<Analysis & { analysis_id: string }>(path + '/analyses', {
-        method: 'POST', body: JSON.stringify({ message }),
+        method: 'POST', body: JSON.stringify({ message: trimmed }),
       }, session.csrf_token)
       const url = new URL(window.location.href)
       url.searchParams.set('analysis', queued.analysis_id)
@@ -532,18 +575,35 @@ function TrainingAnalysis({ base, path, session, readOnly }: { base: string; pat
     } catch (failure) { setError(errorMessage(failure)) }
     finally { setPending(false) }
   }
+  function analyze(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void startAnalysis(question)
+  }
   return <section id="analysis" className="surface training-analysis" tabIndex={-1}>
     <div className="training-heading"><h2>AI 분석과 권고</h2><Badge tone="info">AI 참고 자료</Badge></div>
     <p className="meta">호스트 이력과 SOP를 대조한 뒤 판단하세요. 조치 결과는 가상 조치 기록에서 확인할 수 있습니다.</p>
-    {error && <p role="alert">{error}</p>}
-    {!readOnly && <form onSubmit={analyze} className="row">
-      <label>분석 질문<textarea name="question" rows={2} maxLength={2000} required
-        placeholder="예: 메모리 오류의 가능한 원인과 다음 점검 순서를 알려줘" /></label>
-      <button disabled={pending || active}>{pending ? '요청 중…' : active ? '분석 진행 중' : '분석 요청'}</button>
-    </form>}
-    {active && <Feedback>분석 중입니다.</Feedback>}
+    <ErrorNotice message={error} />
+    {!readOnly && <>
+      <div className="sample-prompts" role="group" aria-label="예시 분석 질문">
+        <span className="meta">빠른 예시:</span>
+        {trainingAnalysisSamples.map(sample => (
+          <button key={sample.label} type="button" className="secondary sample-chip" disabled={pending || active}
+            onClick={() => { setQuestion(sample.question); void startAnalysis(sample.question) }}>{sample.label}</button>
+        ))}
+      </div>
+      <form onSubmit={analyze} className="row">
+        <label>분석 질문<textarea name="question" rows={2} maxLength={2000} required value={question}
+          onChange={e => setQuestion(e.target.value)}
+          placeholder="예: 메모리 오류의 가능한 원인과 다음 점검 순서를 알려줘" /></label>
+        <button disabled={pending || active}>{pending ? '요청 중…' : active ? '분석 진행 중' : '분석 요청'}</button>
+      </form>
+    </>}
+    {active && <Feedback>AI가 호스트 이력과 승인 SOP를 조회하며 분석 중입니다… (최대 수십 초 소요될 수 있습니다)</Feedback>}
     {analysis?.error && <div className="notice" role="alert"><strong>AI 분석 실패</strong><p>{analysis.error.message}</p>
-      <p>호스트 이력과 SOP, 가상 조치 및 인계는 계속 사용할 수 있습니다.</p></div>}
+      <p>호스트 이력과 SOP, 가상 조치 및 인계는 계속 사용할 수 있습니다.</p>
+      {analysis.error.retryable && !readOnly && <button type="button" className="secondary" disabled={pending || active}
+        onClick={() => void startAnalysis(analysis.message)}>다시 분석 요청</button>}
+    </div>}
     {readOnly && !analysisId && <p>이 주소에 연결된 분석 기록이 없습니다.</p>}
     {analysis?.result && <>
       <Feedback kind="success">AI 분석이 완료되었습니다.</Feedback>
@@ -566,7 +626,13 @@ function VirtualActions({ path, version, readOnly, session, onVersion }: {
     return () => controller.abort()
   }, [path, version])
   async function perform(code: string, parameters: Record<string, string>, note?: string) {
-    const body = JSON.stringify({ action_code: code, parameters, note, expected_version: version })
+    if (busy) return false
+    if (note !== undefined && !note.trim()) {
+      setError('내용을 입력하세요. 공백만 입력할 수 없습니다.')
+      return false
+    }
+    const cleanNote = note?.trim()
+    const body = JSON.stringify({ action_code: code, parameters, note: cleanNote, expected_version: version })
     if (request.current?.body !== body) request.current = { body, key: crypto.randomUUID() }
     setBusy(true)
     setError('')

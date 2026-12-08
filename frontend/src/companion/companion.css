@@ -235,7 +235,7 @@
 .companion-settings-panel .companion-preview { display: grid; }
 .companion-settings-panel input { width: auto; margin: 0; }
 
-@media (max-width: 360px) {
+@media (max-width: 420px) {
   .companion-settings-panel { right: 0; bottom: calc(100% + 6px); }
 }
 

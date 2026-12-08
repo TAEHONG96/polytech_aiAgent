@@ -1,8 +1,30 @@
 import { statuses } from './api'
 import type { Ticket } from './api'
 
-export function ErrorNotice({ message }: { message: string }) {
-  return message && <p className="notice" role="alert">{message}</p>
+export function ErrorNotice({ message, onRetry, showLogin }: {
+  message: string; onRetry?: () => void; showLogin?: boolean
+}) {
+  if (!message) return null
+  const needsLogin = showLogin ?? message.includes('로그인이 필요합니다')
+  return (
+    <div className="notice" role="alert">
+      <span>{message}</span>
+      {(onRetry || needsLogin) && (
+        <div className="row notice-actions">
+          {onRetry && <button type="button" className="secondary" onClick={onRetry}>다시 시도</button>}
+          {needsLogin && <a className="button secondary" href="/login">로그인으로 이동</a>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function DemoFooter() {
+  return (
+    <footer className="demo-footer">
+      <p>이 서비스는 AI 생성 결과 및 교육용 가상·모의 데이터 기반 시연 환경이며, 실제 운영 장비나 운영 명령을 실행하지 않습니다.</p>
+    </footer>
+  )
 }
 
 export function Badge({ children, tone = 'neutral' }: {
