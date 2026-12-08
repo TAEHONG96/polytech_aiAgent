@@ -1,5 +1,7 @@
 # Ubuntu 배포와 복구
 
+Windows Docker Desktop·WSL2에서 실행하는 18087 교육 QA는 [로컬 QA 및 배포 런북](RUNBOOK.md)을 따른다.
+
 운영 조합은 `compose.yaml`과 `compose.prod.yaml`이다. Ubuntu 호스트에 Docker Engine과 Compose plugin을 설치하고 Docker 서비스 및 운영 도메인의 DNS를 확인한다. Nginx에만 80/443을 허용한다. 80은 HTTPS로 연결을 넘기고, PostgreSQL·FastAPI·worker는 Compose 내부 네트워크를 사용한다. 개발 조합은 `compose.override.yaml`을 사용하며 기본 접속 주소는 `http://127.0.0.1:8080`이다. [Ubuntu Docker Engine 설치](https://docs.docker.com/engine/install/ubuntu/)
 
 ## 초기 배포 및 업데이트
@@ -32,6 +34,8 @@ curl --fail --silent --show-error https://ops.example.org/health
 ```
 
 `migrate`의 종료 코드 0과 DB·API·worker의 health를 확인한다. 외부 `/health`의 본문은 `{"status":"ok"}`이고 외부 `/api/v1/ready`는 404다. 브라우저에서 로그인 후 직접 URL 새로고침, 티켓 조회, 검색, 인수인계 화면을 확인한다. Gemini 검증에는 합성 입력 한 건을 사용한다. 인증서 갱신 후에는 `dc exec -T nginx nginx -s reload`로 재로드한다. 로그는 `dc logs --since 15m nginx api worker`에서 요청 ID와 상태를 확인한다.
+
+자동 배포 검증과 15분 Smoke 설치는 [Playwright 운영 Runbook](playwright-operations.md)을 따른다. 자동 배포 명령은 위 Compose 기동 및 준비 확인에 운영 읽기 Smoke와 격리 Fake Playwright 검증을 연동한다.
 
 ## 일관된 백업
 

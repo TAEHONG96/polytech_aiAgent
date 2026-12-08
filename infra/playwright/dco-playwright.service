@@ -1,0 +1,9 @@
+[Unit]
+Description=DCO Playwright read-only smoke
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/dco-playwright/runner.env
+ExecStart=/usr/bin/bash -c 'cd "$$DCO_REPO_DIR" && exec bash infra/playwright/run.sh smoke'
+TimeoutStartSec=150
+TimeoutStopSec=20

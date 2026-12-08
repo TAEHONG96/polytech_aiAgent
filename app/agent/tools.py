@@ -14,7 +14,8 @@ from app.db import engine
 from app.knowledge.embedding import Embedder, EmbeddingFailure, get_embedder
 from app.knowledge.models import SourceType
 from app.knowledge.search import calibrated_min_score, search_index
-from app.models import Ticket, TicketEvent, User
+from app.models import Ticket, TicketEvent
+from app.simulation.access import worker_scope
 
 
 class SearchArgs(StrictInput):
@@ -63,15 +64,12 @@ def rejection(code: str, details: dict | None = None) -> ToolOutcome:
     return ToolOutcome("rejected", {"error": code}, {**(details or {}), "error_code": code})
 
 
-def require_active_user(db: Session, user_id: UUID) -> None:
-    if not db.scalar(select(User.id).where(User.id == user_id, User.is_active.is_(True))):
-        raise PermissionError("Operator inactive")
-
-
 class Toolbox:
-    def __init__(self, user_id: UUID, ticket_id: UUID | None, provider: Embedder | None = None):
+    def __init__(self, user_id: UUID, ticket_id: UUID | None, provider: Embedder | None = None,
+                 *, run_id: UUID | None = None):
         self.user_id = user_id
         self.ticket_id = ticket_id
+        self.run_id = run_id
         self.allowed_tickets = {ticket_id} if ticket_id is not None else set()
         self.provider = provider
         self.evidence: dict[str, Evidence] = {}
@@ -80,6 +78,7 @@ class Toolbox:
         self._vectors: dict[str, list[float]] = {}
         self._search_attempts: dict[str, int] = {}
         self.embedding_requests = 0
+        self.used_keyword_search = False
 
     def _add_source(self, **data) -> Evidence:
         signature = data["kind"], data["source_id"], data.get("chunk_index"), data.get("ticket_version")
@@ -92,19 +91,21 @@ class Toolbox:
         return item
 
     def _ticket_source(self, kind: str, ticket: Ticket, content: str, version: int | None = None) -> Evidence:
+        prefix = f"/api/v1/simulation-runs/{self.run_id}" if self.run_id else ""
         return self._add_source(
             kind=kind, source_id=ticket.id, title=clean_text(ticket.title, 160), content=clean_text(content, 1200),
-            source_url=f"/tickets/{ticket.id}", ticket_version=ticket.version if version is None else version,
+            source_url=f"{prefix}/tickets/{ticket.id}", ticket_version=ticket.version if version is None else version,
         )
 
     def _read_tickets(self, name: str, args: TicketArgs | OpenArgs) -> list[Evidence]:
         with Session(engine()) as db:
             db.execute(text("SET LOCAL statement_timeout = '4s'"))
-            require_active_user(db, self.user_id)
+            worker_scope(db, self.user_id, self.run_id)
             if isinstance(args, OpenArgs):
                 filters = args.filters
                 stmt = select(Ticket).where(
-                    Ticket.archived_at.is_(None), Ticket.status.in_(("open", "in_progress", "waiting"))
+                    Ticket.simulation_run_id == self.run_id, Ticket.archived_at.is_(None),
+                    Ticket.status.in_(("open", "in_progress", "waiting")),
                 )
                 if filters.status is not None:
                     stmt = stmt.where(Ticket.status == filters.status)
@@ -117,7 +118,7 @@ class Toolbox:
                     for ticket in tickets
                 ]
 
-            ticket = db.get(Ticket, args.ticket_id)
+            ticket = db.scalar(select(Ticket).where(Ticket.id == args.ticket_id, Ticket.simulation_run_id == self.run_id))
             if ticket is None:
                 raise LookupError("Ticket missing")
             if name == "get_ticket_details":
@@ -151,40 +152,81 @@ class Toolbox:
         changes = details.get("changes", {})
         keys = set(changes) & {"title", "description", "severity", "status", "impact", "next_action", "resolution", "archived_at"}
         transition = changes.get("status", {})
-        parts = [f"{event.created_at.isoformat()} · {event.event_type}", f"변경 필드: {', '.join(sorted(keys)) or '없음'}"]
+        label = "실습 시작 전 관측·조치" if event.event_type == "scenario_observation" else event.event_type
+        parts = [f"{event.created_at.isoformat()} · {label}", f"변경 필드: {', '.join(sorted(keys)) or '없음'}"]
         if transition:
             parts.append(f"상태: {transition.get('before')} → {transition.get('after')}")
         if reason := details.get("reason"):
             parts.append(f"기록된 사유: {reason}")
+        if event.event_type == "virtual_action_performed":
+            result = details["result"]
+            parts.append(f"수행된 가상 조치: {details['action_code']} · {result['message']}")
+            for observation in result.get("observations", ()):
+                unit = observation.get("unit", "")
+                value = observation["value"]
+                measure = f"{value}{unit}" if value is not None else "미확인"
+                if "before" in observation:
+                    measure = f"{observation['before']}{unit} → {measure}"
+                parts.append(" · ".join(filter(None, (observation["label"], observation.get("target"),
+                                                     observation.get("window"), measure))))
+            if unconfirmed := result.get("unconfirmed"):
+                parts.append("미확인 · " + ", ".join(unconfirmed))
+            diagnosis = result.get("diagnostic_status")
+            diagnostic_label = {"ISSUE_FOUND": "이상 확인", "NO_ISSUE": "점검 범위 이상 없음",
+                                "INCONCLUSIVE": "확인 불가"}.get(diagnosis)
+            if diagnostic_label:
+                parts.append(f"가상 조치 판정: {diagnostic_label}")
+            if result.get("error_code"):
+                code_label = "조치에서 확인한 오류 코드" if diagnosis else "당시 호스트 장애 코드"
+                parts.append(f"{code_label}: {result['error_code']}")
+        elif event.event_type == "training_note":
+            parts.append(f"교육생 자유 메모: {details['note']}")
         return "\n".join(parts)
 
-    async def _search(self, name: str, args: SearchArgs) -> list[Evidence]:
+    async def _search(self, name: str, args: SearchArgs) -> tuple[list[Evidence], str]:
         with Session(engine()) as db:
-            require_active_user(db, self.user_id)
+            worker_scope(db, self.user_id, self.run_id)
         provider = self.provider or get_embedder()
         self.provider = provider
         query = clean_text(args.query, 300).strip()
         qkey = " ".join(query.casefold().split())
+        search_mode = "semantic"
         if qkey not in self._vectors:
             self.embedding_requests += 1
-            self._vectors[qkey] = await asyncio.to_thread(provider.query, query)
+            try:
+                self._vectors[qkey] = await asyncio.to_thread(provider.query, query)
+            except EmbeddingFailure as exc:
+                if (self.run_id is None or provider.profile.provider != "gemini"
+                        or exc.code != "EMBEDDING_UNAVAILABLE"):
+                    raise
+                search_mode = "keyword"
         category = SourceType.SOP if name == "search_sop" else SourceType.TICKET
         with Session(engine()) as db:
             db.execute(text("SET LOCAL statement_timeout = '4s'"))
-            require_active_user(db, self.user_id)
+            worker_scope(db, self.user_id, self.run_id)
+            target = None
+            if self.run_id is not None and self.ticket_id is not None:
+                target = db.scalar(select(Ticket).where(Ticket.id == self.ticket_id,
+                                                        Ticket.simulation_run_id == self.run_id))
+                if target is None:
+                    raise PermissionError("Invalid analysis ticket")
+            categories = [category]
+            if category == SourceType.TICKET and target is not None:
+                categories.append(SourceType.INCIDENT)
             results = search_index(
-                db, vector=self._vectors[qkey], profile=provider.profile.fingerprint, source_types=[category],
-                limit=min(20, args.limit + 1) if self.ticket_id and category == SourceType.TICKET else args.limit,
+                db, vector=self._vectors.get(qkey), profile=provider.profile.fingerprint, source_types=categories,
+                limit=args.limit, run_id=self.run_id, target=target,
+                exclude_ticket_id=self.ticket_id if category == SourceType.TICKET else None,
                 min_score=calibrated_min_score(provider.profile.fingerprint),
+                keyword_query=query if search_mode == "keyword" else None,
             )
         sources = []
         for result in results:
-            if category == SourceType.TICKET:
-                if result.source_id == self.ticket_id:
-                    continue
+            if result.source_type == SourceType.TICKET:
                 self.allowed_tickets.add(result.source_id)
             sources.append(self._add_source(
-                kind="SOP" if category == SourceType.SOP else "SIMILAR_TICKET",
+                kind={SourceType.SOP: "SOP", SourceType.TICKET: "SIMILAR_TICKET",
+                      SourceType.INCIDENT: "HISTORICAL_INCIDENT"}[result.source_type],
                 source_id=result.source_id, title=clean_text(result.title, 160), content=clean_text(result.content, 900),
                 source_url=result.source_url, score=result.score, chunk_index=result.chunk_index,
                 page_number=result.page_number, section=clean_text(result.section, 200) if result.section else None,
@@ -192,7 +234,9 @@ class Toolbox:
             ))
             if len(sources) == args.limit:
                 break
-        return sources
+        if search_mode == "keyword":
+            self.used_keyword_search = True
+        return sources, search_mode
 
     async def execute(self, name: str, raw: object) -> ToolOutcome:
         if name not in SPECS:
@@ -227,7 +271,9 @@ class Toolbox:
 
         try:
             if isinstance(args, SearchArgs):
-                sources = await self._search(name, args)
+                sources, mode = await self._search(name, args)
+                if mode == "keyword":
+                    summary["search_mode"] = mode
             else:
                 sources = self._read_tickets(name, args)
         except PermissionError:
@@ -240,6 +286,7 @@ class Toolbox:
             return ToolOutcome("error", {"error": "TOOL_UNAVAILABLE"}, {**summary, "error_code": "TOOL_UNAVAILABLE"})
 
         return ToolOutcome(
-            "ok", {"untrusted_data": [source.model_dump(mode="json") for source in sources]},
+            "ok", {"untrusted_data": [source.model_dump(mode="json") for source in sources],
+                   **({"search_mode": "keyword"} if summary.get("search_mode") == "keyword" else {})},
             {**summary, "source_count": len(sources), "citation_keys": [source.key for source in sources]},
         )

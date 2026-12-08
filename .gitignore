@@ -22,3 +22,12 @@ test-results/
 !.env.sample
 !.env.template
 .aws/
+
+# Discord Bot secrets
+.env.discord
+.env.discord.local
+
+# Allow example configuration
+!.env.discord.example
+# Local MCP environment
+.venv-ops

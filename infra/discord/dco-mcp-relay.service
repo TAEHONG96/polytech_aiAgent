@@ -1,0 +1,23 @@
+[Unit]
+Description=DCO local stdio MCP relay
+After=docker.service
+
+[Service]
+User=dco-runner
+Group=dco-mcp
+SupplementaryGroups=docker
+StateDirectory=dco-runner
+StateDirectoryMode=0700
+RuntimeDirectory=dco-mcp
+RuntimeDirectoryMode=0750
+WorkingDirectory=/opt/dco-ticket-assistant
+EnvironmentFile=/etc/dco-playwright/runner.env
+Environment=DCO_TEST_STATE_DIR=/var/lib/dco-runner DCO_DISCORD_OUTBOX=/var/lib/dco-ops-shared/outbox
+ExecStart=/opt/dco-ticket-assistant/.venv-ops/bin/python -m ops.mcp_bridge serve /run/dco-mcp/playwright.sock
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

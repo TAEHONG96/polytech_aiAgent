@@ -1,19 +1,26 @@
 /// <reference types="vite/client" />
 
-import { StrictMode, useEffect, useState } from 'react'
+import { lazy, StrictMode, Suspense, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, ApiError, errorMessage, statuses } from './api'
 import type { Session, Severity, Status, Ticket, TicketPage } from './api'
+import { TrainingPage } from './training'
+import { AboutPage } from './about'
+import { CompanionContextProvider } from './companion/companion-context'
 import { AgentPage } from './agent'
 import { KnowledgeSearch, SopDetail, SopList } from './knowledge'
 import { HandoverDashboard, HandoverDetail } from './handover'
 import { TicketOperations } from './ticket-operations'
-import { ErrorNotice } from './ui'
+import { DemoFooter, ErrorNotice } from './ui'
 import './style.css'
+import './training.css'
 
 const priorities: Severity[] = ['P1', 'P2', 'P3', 'P4']
-const showDemoAccount = import.meta.env.VITE_PUBLIC_DEMO === 'true'
+const demoUsername = import.meta.env.VITE_PUBLIC_DEMO_USERNAME?.trim()
+const demoPassword = import.meta.env.VITE_PUBLIC_DEMO_PASSWORD?.trim()
+const showDemoAccount = import.meta.env.VITE_PUBLIC_DEMO === 'true' && Boolean(demoUsername && demoPassword)
+const CompanionPet = lazy(() => import('./companion/CompanionPet'))
 const koreanDate = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short',
 })
@@ -26,18 +33,58 @@ function dateInput(value: string) {
   return inputDate.format(new Date(value)).replace(' ', 'T')
 }
 
-function Login({ onLogin }: { onLogin: (session: Session) => void }) {
+function Login({ onLogin, path }: { onLogin: (session: Session) => void; path: string }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [registration, setRegistration] = useState<boolean>()
+  const [created, setCreated] = useState(false)
+  const joining = path === '/register' && !created
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api<{ enabled: boolean }>('/auth/registration', { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setRegistration(result.enabled) })
+      .catch(() => { if (!controller.signal.aborted) setRegistration(false) })
+    return () => controller.abort()
+  }, [])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setBusy(true)
+    if (busy) return
     setError('')
-    const form = Object.fromEntries(new FormData(event.currentTarget))
+    const form = new FormData(event.currentTarget)
+    const username = String(form.get('username') ?? '').trim()
+    const password = String(form.get('password') ?? '')
+    if (!username) {
+      setError('사용자명을 입력하세요.')
+      return
+    }
+    if (joining) {
+      if (username.length < 3 || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(username)) {
+        setError('사용자명은 영문 또는 숫자로 시작하는 3~64자의 영문, 숫자, ., _, -만 사용할 수 있습니다.')
+        return
+      }
+      if (password.length < 8 || !password.trim()) {
+        setError('비밀번호는 공백만 입력할 수 없으며 8자 이상이어야 합니다.')
+        return
+      }
+      if (password !== form.get('password_confirmation')) {
+        setError('비밀번호와 비밀번호 확인이 일치하지 않습니다.')
+        return
+      }
+    } else if (!password) {
+      setError('비밀번호를 입력하세요.')
+      return
+    }
+    const credentials = { username, password }
+    setBusy(true)
     try {
-      onLogin(await api<Session>('/auth/login', { method: 'POST', body: JSON.stringify(form) }))
-      if (window.location.pathname === '/login') window.location.assign('/tickets')
+      if (joining) {
+        await api('/auth/register', { method: 'POST', body: JSON.stringify(credentials) })
+        setCreated(true)
+      } else {
+        onLogin(await api<Session>('/auth/login', { method: 'POST', body: JSON.stringify(credentials) }))
+      }
     } catch (failure) {
       setError(errorMessage(failure))
     } finally {
@@ -46,58 +93,47 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   }
 
   return (
-    <section className="surface narrow">
-      <h1>운영자 로그인</h1>
-      {showDemoAccount && <aside className="demo-account" aria-labelledby="demo-account-title">
+    <section className="surface narrow training-login">
+      <div className="login-intro">
+        <p className="login-intro-badge">DCO Labs · AI 장애 대응 시뮬레이터</p>
+        <p className="login-intro-lead">
+          가상 데이터센터 장애를 SOP 검색과 AI 에이전트(키로) 협업으로 진단하고 교대 인수인계까지 체험하는 플랫폼입니다.
+        </p>
+        <div className="row login-intro-links">
+          <a className="button secondary" href="/about">서비스 둘러보기</a>
+        </div>
+      </div>
+      <h1>{joining ? '교육 계정 만들기' : '로그인'}</h1>
+      <p>{joining ? '교육 계정은 본인의 가상 근무와 평가 기록을 사용합니다.' : '교육 계정으로 가입하거나 운영 계정으로 로그인하세요.'}</p>
+      {showDemoAccount && !joining && <aside className="demo-account" aria-labelledby="demo-account-title">
         <h2 id="demo-account-title">시연용 데모 계정</h2>
         <dl className="details">
-          <div><dt>사용자명</dt><dd><code>demo</code></dd></div>
-          <div><dt>비밀번호</dt><dd><code>local-demo-password</code></dd></div>
+          <div><dt>사용자명</dt><dd><code>{demoUsername}</code></dd></div>
+          <div><dt>비밀번호</dt><dd><code>{demoPassword}</code></dd></div>
         </dl>
-        <p className="meta">공용 계정입니다. 시연에는 합성 데이터만 사용해 주세요.</p>
+        <p className="meta">공용 계정입니다. 시연에는 격리된 가상 데이터만 사용해 주세요.</p>
       </aside>}
-      <ErrorNotice message={error} />
-      <form onSubmit={submit}>
-        <label>사용자명<input name="username" autoComplete="username" maxLength={64} required /></label>
-        <label>비밀번호<input name="password" type="password" autoComplete="current-password" required /></label>
-        <button disabled={busy}>로그인</button>
-      </form>
+      <ErrorNotice message={error} showLogin={false} />
+      {created && <p role="status">교육 계정이 만들어졌습니다. 새 계정으로 로그인하세요.</p>}
+      {joining && registration === undefined && <p role="status">가입 가능 여부를 확인하는 중입니다.</p>}
+      {joining && registration === false && <p>현재 교육 계정 가입이 닫혀 있습니다.</p>}
+      {(!joining || registration) && <form key={String(joining)} onSubmit={submit}>
+        <label>사용자명<input name="username" autoComplete="username" maxLength={64} required placeholder="예: trainee-1234" />
+          {joining && <small className="meta">영문·숫자 시작, 3~64자 (영문, 숫자, ., _, -)</small>}</label>
+        <label>비밀번호<input name="password" type="password" autoComplete={joining ? 'new-password' : 'current-password'}
+          minLength={joining ? 8 : undefined} placeholder={joining ? '8자 이상 입력' : '계정 비밀번호 입력'} required /></label>
+        {joining && <label>비밀번호 확인<input name="password_confirmation" type="password" autoComplete="new-password"
+          required placeholder="위 비밀번호를 다시 입력" /></label>}
+        <button disabled={busy}>{busy ? (joining ? '계정 생성 중…' : '로그인 중…') : (joining ? '교육 계정 만들기' : '로그인')}</button>
+      </form>}
+      {joining && <p><a href="/login">로그인으로 돌아가기</a></p>}
+      {!joining && !created && registration && <p><a href="/register">교육 계정 만들기</a></p>}
     </section>
   )
 }
 
-const features = [
-  { href: '/tickets', title: '장애 티켓', description: '장애를 등록하고 우선순위, 상태, 담당 정보를 관리합니다. 처리 이력과 해결 내용을 티켓에서 확인할 수 있습니다.' },
-  { href: '/knowledge', title: 'SOP 문서', description: '운영 절차 문서를 등록하고 색인 상태를 확인합니다. 준비된 가상 SOP의 원본도 내려받을 수 있습니다.' },
-  {
-    href: '/knowledge/search',
-    title: '지식 검색',
-    description: 'RAG(검색 증강 생성)의 검색 단계를 활용합니다. SOP와 해결·종료 티켓을 텍스트 조각으로 나누어 임베딩하고, 장애 증상이나 오류 메시지를 입력하면 pgvector의 코사인 유사도로 관련 문서와 티켓의 원문 구절을 찾아 보여줍니다.',
-  },
-  {
-    href: '/agent',
-    title: 'AI 장애 분석',
-    description: 'Gemini 에이전트는 함수 호출(Function Calling)로 티켓 상세·변경 이력을 조회하고, SOP와 유사 해결 티켓을 검색합니다. 수집한 출처를 인용해 확인된 사실, 원인 가설, 점검 순서를 분석 초안으로 정리합니다. 이 시연 환경에서는 모의 공급자로 도구 호출과 분석 흐름을 체험할 수 있습니다.',
-  },
-  { href: '/handovers', title: '교대 인수인계', description: '교대 회차별 티켓과 작업 기록을 검토하고, 인계조 확정과 인수조 확인을 남깁니다.' },
-]
-
 function About({ signedIn }: { signedIn: boolean }) {
-  return (
-    <section aria-labelledby="about-title">
-      <div className="surface">
-        <h1 id="about-title">IT 운영 지원 소개</h1>
-        <p>장애 접수부터 운영 절차 검색, 분석 초안 검토까지 한곳에서 진행합니다.</p>
-        {!signedIn && <a className="button" href="/login">로그인하고 체험하기</a>}
-      </div>
-      <div className="feature-grid">
-        {features.map(({ href, title, description }) => <article className="surface" key={href}>
-          <h2>{signedIn ? <a href={href}>{title}</a> : title}</h2>
-          <p>{description}</p>
-        </article>)}
-      </div>
-    </section>
-  )
+  return <AboutPage mode="operator" signedIn={signedIn} />
 }
 
 function TicketList() {
@@ -120,7 +156,7 @@ function TicketList() {
       <div className="row heading"><h1>장애 티켓</h1><a className="button" href="/tickets/new">새 티켓</a></div>
       <section className="surface">
         <form className="filters" action="/tickets">
-          <label>검색<input name="q" maxLength={200} defaultValue={search.get('q') ?? ''} placeholder="제목, 서비스, 티켓 번호" /></label>
+          <label>검색<input name="q" maxLength={200} defaultValue={search.get('q') ?? ''} placeholder="예: INC-000123 또는 스토리지 지연" /></label>
           <label>상태<select name="status" defaultValue={search.get('status') ?? ''}>
             <option value="">전체</option>
             {Object.entries(statuses).map(([code, label]) => <option value={code} key={code}>{label}</option>)}
@@ -164,10 +200,15 @@ function TicketForm({ session, ticket }: { session: Session; ticket?: Ticket }) 
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setBusy(true)
+    if (busy) return
     setError('')
     const form = new FormData(event.currentTarget)
     const value = (field: string) => String(form.get(field) ?? '').trim()
+    if (!value('title') || !value('description') || !value('service')) {
+      setError('제목, 증상, 영향 서비스는 공백만 입력할 수 없습니다.')
+      return
+    }
+    setBusy(true)
     const detectedAt = value('detected_at')
     const recheckAt = value('recheck_at')
     const body = {
@@ -195,15 +236,18 @@ function TicketForm({ session, ticket }: { session: Session; ticket?: Ticket }) 
       <h1>{ticket ? ticket.number + ' 수정' : '새 티켓'}</h1>
       <ErrorNotice message={error} />
       <form onSubmit={submit}>
-        <label>제목<input name="title" maxLength={160} required defaultValue={ticket?.title} /></label>
-        <label>증상<textarea rows={4} name="description" maxLength={10000} required defaultValue={ticket?.description} /></label>
+        <label>제목<input name="title" maxLength={160} required defaultValue={ticket?.title} placeholder="예: 스토리지 응답 지연" /></label>
+        <label>증상<textarea rows={4} name="description" maxLength={10000} required defaultValue={ticket?.description}
+          placeholder="예: 스토리지 요청 응답에 평소보다 3초 더 걸리고 지연 경보가 발생함" /></label>
         <div className="fields">
-          <label>영향 서비스<input name="service" maxLength={80} required defaultValue={ticket?.service} /></label>
+          <label>영향 서비스<input name="service" maxLength={80} required defaultValue={ticket?.service} placeholder="예: 파일 저장 서비스" /></label>
           <label>우선순위<select name="severity" defaultValue={ticket?.severity ?? 'P3'}>{priorities.map(priority => <option key={priority}>{priority}</option>)}</select></label>
         </div>
         <label>발생 시각 (KST)<input type="datetime-local" name="detected_at" required defaultValue={initialDetectedAt} /></label>
-        <label>영향 범위<textarea rows={2} name="impact" maxLength={4000} defaultValue={ticket?.impact ?? ''} /></label>
-        <label>다음 조치<textarea rows={2} name="next_action" maxLength={4000} defaultValue={ticket?.next_action ?? ''} /></label>
+        <label>영향 범위<textarea rows={2} name="impact" maxLength={4000} defaultValue={ticket?.impact ?? ''}
+          placeholder="예: 일부 사용자의 파일 저장 요청이 지연됨" /></label>
+        <label>다음 조치<textarea rows={2} name="next_action" maxLength={4000} defaultValue={ticket?.next_action ?? ''}
+          placeholder="예: 스토리지 대기열과 응답 시간을 재확인" /></label>
         {ticket?.status === 'waiting' && <label>재확인 시각 (KST)<input type="datetime-local" name="recheck_at" defaultValue={ticket.recheck_at ? dateInput(ticket.recheck_at) : ''} /></label>}
         <div className="row"><button disabled={busy}>저장</button><a href={ticket ? '/tickets/' + ticket.id : '/tickets'}>취소</a></div>
       </form>
@@ -226,14 +270,21 @@ function TicketDetail({ id, edit, session }: { id: string; edit: boolean; sessio
 
   async function transition(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy) return
     const form = new FormData(event.currentTarget)
+    const reason = String(form.get('reason') ?? '').trim()
+    const resolution = String(form.get('resolution') ?? '').trim()
+    if (!reason || (target === 'resolved' && !resolution)) {
+      setError('변경 사유(해결 시 해결 요약 포함)를 공백 없이 입력하세요.')
+      return
+    }
     setBusy(true)
     setError('')
     try {
       setTicket(await api<Ticket>('/tickets/' + id + '/transitions', {
         method: 'POST',
         body: JSON.stringify({ expected_version: current.version, to_status: target,
-          reason: form.get('reason'), ...(target === 'resolved' ? { resolution: form.get('resolution') } : {}) }),
+          reason, ...(target === 'resolved' ? { resolution } : {}) }),
       }, session.csrf_token))
       setTarget('')
     } catch (failure) {
@@ -287,8 +338,9 @@ function TicketDetail({ id, edit, session }: { id: string; edit: boolean; sessio
             <option value="" disabled>선택</option>
             {ticket.allowed_transitions.map(status => <option key={status} value={status}>{statuses[status]}</option>)}
           </select></label>
-          <label>변경 사유<textarea name="reason" rows={2} required maxLength={4000} /></label>
-          {target === 'resolved' && <label>해결 요약<textarea name="resolution" rows={2} required maxLength={4000} /></label>}
+          <label>변경 사유<textarea name="reason" rows={2} required maxLength={4000} placeholder="예: 응답 시간이 정상 범위로 돌아와 해결로 변경" /></label>
+          {target === 'resolved' && <label>해결 요약<textarea name="resolution" rows={2} required maxLength={4000}
+            placeholder="예: 대기열을 정리하고 파일 저장 요청이 정상 처리되는 것을 확인" /></label>}
           <div className="row">
             <button disabled={busy || !target}>상태 저장</button>
             {ticket.status === 'closed' && <button className="secondary" type="button" onClick={archive} disabled={busy}>티켓 보관</button>}
@@ -305,18 +357,38 @@ function TicketDetail({ id, edit, session }: { id: string; edit: boolean; sessio
 function App() {
   const [session, setSession] = useState<Session | null | undefined>()
   const [error, setError] = useState('')
-  const path = window.location.pathname
+  const [path, setPath] = useState(() => window.location.pathname)
   const detail = /^\/tickets\/([^/]+)(\/edit)?$/.exec(path)
   const handover = /^\/handovers\/([^/]+)$/.exec(path)
 
   const sopDetail = /^\/knowledge\/([^/]+)$/.exec(path)
 
   useEffect(() => {
-    api<Session>('/auth/session').then(setSession).catch(failure => {
+    let cancelled = false
+    api<Session>('/auth/session').then(restored => {
+      if (!cancelled) setSession(restored)
+    }).catch(failure => {
+      if (cancelled) return
       if (!(failure instanceof ApiError && failure.status === 401)) setError(errorMessage(failure))
       setSession(null)
     })
+    return () => { cancelled = true }
   }, [])
+
+  useEffect(() => {
+    const followHistory = () => setPath(window.location.pathname)
+    window.addEventListener('popstate', followHistory)
+    return () => window.removeEventListener('popstate', followHistory)
+  }, [])
+
+  function startSession(authenticated: Session) {
+    if (path === '/login' || path === '/register' || path === '/') {
+      const destination = authenticated.roles.includes('trainee') ? '/simulation' : '/tickets'
+      window.history.pushState(null, '', destination)
+      setPath(destination)
+    }
+    setSession(authenticated)
+  }
 
   async function logout() {
     if (!session) return
@@ -329,21 +401,50 @@ function App() {
     }
   }
 
+  const trainee = session?.roles.includes('trainee')
+  const trainingRun = /^\/simulation-runs\/[\da-f-]{36}(?=\/|$)/i.exec(path)?.[0]
+  if (session && trainee) return <CompanionContextProvider path={path} enabled={session.corpus_training === true}><div className="training-layout">
+    <a className="skip-link" href="#main-content">본문으로 이동</a>
+    <aside className="training-sidebar">
+      <div className="training-brand"><span aria-hidden="true">D</span><div>DCO Labs<small>장애 대응 실습</small></div></div>
+      <nav aria-label="교육 메뉴">
+        <a href="/simulation" aria-current={path === '/simulation' || path === '/' ? 'page' : undefined}>내 실습</a>
+        {trainingRun && <>
+          <a href={trainingRun} aria-current={path === trainingRun ? 'page' : undefined}>근무 워크스페이스</a>
+          <a href={trainingRun + '/sops'} aria-current={path.startsWith(trainingRun + '/sops') ? 'page' : undefined}>승인 SOP 자료</a>
+        </>}
+        <a href="/about" aria-current={path === '/about' ? 'page' : undefined}>서비스 소개</a>
+      </nav>
+      <div className="training-account"><strong>{session.user.display_name}</strong><small>교육생</small>
+        <button className="secondary" onClick={logout}>로그아웃</button></div>
+    </aside>
+    <div className="training-body">
+      <header className="training-topbar"><strong>교육 시뮬레이션</strong><span>가상 운영 환경</span></header>
+      <main className="training-shell" id="main-content" tabIndex={-1}>
+        <ErrorNotice message={error} />
+        {path === '/about' ? <AboutPage mode="trainee" signedIn /> : <TrainingPage key={path} path={path} session={session} />}
+      </main>
+      <DemoFooter />
+    </div>
+    {session.corpus_training === true && <Suspense fallback={null}><CompanionPet key={session.user.id} session={session} /></Suspense>}
+  </div></CompanionContextProvider>
+
   return (
     <>
+      <a className="skip-link" href="#main-content">본문으로 이동</a>
       <header><nav className="shell row">
         <div className="row">
-          <a className="brand" href="/tickets">IT 운영 지원</a>
+          <a className="brand" href={session ? '/tickets' : '/login'}>DCO Labs</a>
           <a href="/about" aria-current={path === '/about' ? 'page' : undefined}>소개</a>
           {session && <><a href="/tickets">장애 티켓</a><a href="/knowledge">SOP 문서</a><a href="/knowledge/search">지식 검색</a><a href="/agent">AI 장애 분석</a><a href="/handovers" aria-current={path.startsWith('/handovers') ? 'page' : undefined}>교대 인수인계</a></>}
         </div>
         {session && <div className="row account"><span>{session.user.display_name}</span><button className="secondary" onClick={logout}>로그아웃</button></div>}
       </nav></header>
-      <main className="shell">
+      <main className="shell" id="main-content" tabIndex={-1}>
         <ErrorNotice message={error} />
         {path === '/about' ? <About signedIn={Boolean(session)} />
           : session === undefined ? <p role="status">세션을 확인하는 중입니다.</p>
-          : !session ? <Login onLogin={setSession} />
+          : !session ? <Login key={path} onLogin={startSession} path={path} />
           : path === '/agent' ? <AgentPage session={session} />
           : path === '/handovers' ? <HandoverDashboard session={session} />
           : handover ? <HandoverDetail id={handover[1]} session={session} />
@@ -354,6 +455,7 @@ function App() {
           : detail ? <TicketDetail id={detail[1]} edit={Boolean(detail[2])} session={session} />
           : <TicketList />}
       </main>
+      <DemoFooter />
     </>
   )
 }

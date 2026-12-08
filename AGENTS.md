@@ -13,7 +13,10 @@
 - [Gemini 도구와 처리 흐름](docs/AGENT.md)
 - [개발 단계, 테스트, 완료 기준](docs/TASKS.md)
 - [구현 상태와 검증 기록](docs/PROGRESS.md)
+- [실행 환경별 런북과 Windows WSL2 18087 QA 절차](docs/RUNBOOK.md)
 - [통합 테스트 계획](docs/TEST_PLAN.md), [결과](docs/TEST_REPORT.md), [알려진 문제](docs/KNOWN_ISSUES.md), [배포와 복구](docs/DEPLOYMENT.md)
+
+교육 시뮬레이터 전환 전 분석과 비교 기록은 [보관 문서](docs/archive/README.md)에서 확인한다.
 
 ## 승인 후 구현
 

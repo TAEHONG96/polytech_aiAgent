@@ -1,0 +1,16 @@
+x-qa-backend: &qa-backend
+  image: ${WINDOWS_QA_PROJECT:?Set WINDOWS_QA_PROJECT}-backend:latest
+
+services:
+  migrate: *qa-backend
+  api:
+    <<: *qa-backend
+    environment:
+      APP_PUBLIC_TRAINING_REGISTRATION: "0"
+  worker: *qa-backend
+  nginx:
+    image: ${WINDOWS_QA_PROJECT:?Set WINDOWS_QA_PROJECT}-nginx:latest
+    build:
+      target: local-training
+    ports:
+      - "127.0.0.1:${APP_PORT:?Set APP_PORT}:80"

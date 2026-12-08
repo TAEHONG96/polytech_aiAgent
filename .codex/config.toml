@@ -1,0 +1,11 @@
+[mcp_servers.dco_playwright]
+command = ".venv-ops/bin/python"
+args = ["-m", "ops.mcp_server"]
+startup_timeout_sec = 15
+tool_timeout_sec = 10
+env_vars = [
+  "DCO_TEST_STATE_DIR", "DCO_SMOKE_ENV_FILE", "DCO_TEST_QA_PORT", "DCO_TEST_QA_NETWORKS",
+  "DCO_DISCORD_OUTBOX", "DCO_QA_DEMO_DIR",
+  "ALERT_ENABLED", "ALERT_FROM", "ALERT_TO",
+  "SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD",
+]

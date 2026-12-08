@@ -1,5 +1,7 @@
 # 데이터센터 장애 대응 교육 시뮬레이터 Gap Analysis
 
+> 교육 시뮬레이터 전환 전의 조사 기록이다. 현재 설계는 [ARCHITECTURE](../ARCHITECTURE.md), 실행 절차는 [런북](../RUNBOOK.md)을 참고한다.
+
 ## 1. Executive Summary
 
 기존 티켓 상태 전이와 감사 이력, SOP 임베딩·검색, Gemini 근거 기반 분석, 인계 스냅샷과 리비전을 재사용할 수 있다. 전환의 선행 조건은 **simulation_run_id에 의한 API·worker·검색·근거 링크 전체 격리**다. 기존 인증과 교대 권한은 공유 티켓·보고서 및 검색 데이터의 사용자별 경계를 제공하지 않는다. 근거는 `app/tickets.py:174 ticket_by_id`, `app/handover/routes.py:72 list_reports`, `app/knowledge/search.py:50 search_index`.

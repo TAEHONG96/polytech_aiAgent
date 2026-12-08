@@ -1,0 +1,6 @@
+services:
+  nginx:
+    build:
+      target: training-tunnel
+    depends_on:
+      frontend: !reset null
