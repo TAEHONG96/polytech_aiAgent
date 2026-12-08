@@ -33,8 +33,7 @@ p,li{line-height:1.58}
 .hero{border-left:3px solid var(--mint);padding-left:clamp(14px,2vw,30px)}
 .hero p+p{margin-top:1.15em}
 .path{color:var(--mint);font-weight:750;margin-top:18px;line-height:1.6}
-.step{display:grid;grid-template-columns:4.1rem 1fr;gap:12px;padding-block:12px}
-.step time{color:var(--mint);font-weight:800}
+.step{padding-block:12px}
 .step h3{margin-bottom:2px}
 img{display:block;max-width:100%;max-height:46vh;object-fit:contain;border-radius:10px;margin:auto}
 figcaption{margin-top:6px;font-size:.87rem}
@@ -45,16 +44,13 @@ button:disabled{opacity:.42;cursor:default}
 :focus-visible{outline:3px solid var(--amber);outline-offset:4px}
 .controls{border-top:1px solid var(--line)}
 .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.notes{margin-top:15px;color:var(--muted);font-size:.94rem}
-.notes p{margin-top:7px}
-summary{cursor:pointer;width:fit-content}
 .refs{margin-top:16px;font-size:.91rem}
 a{color:var(--mint)}
 .warning{color:var(--amber);font-size:.95rem;margin-top:12px}
 .verify{margin-top:16px}
 .verify h2{font-size:clamp(1.8rem,4vw,3.6rem)}
 @media(max-width:760px){.split,.grid,.flow{grid-template-columns:1fr}.slide{min-height:auto}.keys{display:none} img{max-height:42vh}}
-@media print{ :root{color-scheme:light;--bg:white;--panel:#edf2f5;--line:#8293a0;--ink:#142333;--muted:#34495a;--mint:#006552;--amber:#764000}.slide[hidden]{display:block!important}.slide{break-after:page;min-height:0;padding:16px 0}.slide:last-child{break-after:auto}.top,.controls,.tabs,.notes{display:none!important}h1,h2{font-size:32pt}}
+@media print{ :root{color-scheme:light;--bg:white;--panel:#edf2f5;--line:#8293a0;--ink:#142333;--muted:#34495a;--mint:#006552;--amber:#764000}.slide[hidden]{display:block!important}.slide{break-after:page;min-height:0;padding:16px 0}.slide:last-child{break-after:auto}.top,.controls,.tabs{display:none!important}h1,h2{font-size:32pt}}
 </style>
 </head>
 <body>
@@ -64,18 +60,17 @@ a{color:var(--mint)}
 <a href="#problem">문제</a><a href="#service">서비스</a><a href="#architecture">아키텍처</a><a href="#demo">실서비스 시연</a><a href="#closing">정리</a><a href="#qa">부록</a>
 </nav>
 
-<section class="slide" id="problem" data-time="0:00–0:30">
-<div class="kicker">0:00–0:30 · 문제 발견</div>
+<section class="slide" id="problem">
+<div class="kicker">문제 발견</div>
 <h1 tabindex="-1">장애 대응을<br><span class="accent">어디서 연습할까?</span></h1>
 <div class="split">
 <p class="lead">데이터센터 신입 테크니션은 제한된 정보로 장애를 판단하고, 안전하게 조치하고, 다음 근무조에 근거를 남겨야 합니다.</p>
 <div class="hero"><p><strong>운영 장비에서 반복 연습하기 어렵다.</strong><br>교체나 재시작에는 서비스 영향이 따릅니다.</p><p><strong>절차를 읽는 것만으로는 판단을 연습하기 어렵다.</strong><br>어떤 증거를 보고 조치했는지까지 확인할 실습이 필요합니다.</p></div>
 </div>
-<details class="notes"><summary>발표자 노트</summary><p>“DCO는 데이터센터 운영입니다. 현장에서 중요한 건 장애 이름을 맞히는 것보다, 무엇을 확인하고 어떤 순서로 결정했는지입니다. 이 판단 과정을 반복해서 연습할 수 있도록 만들었습니다.”</p></details>
 </section>
 
-<section class="slide" id="service" data-time="0:30–1:00">
-<div class="kicker">0:30–1:00 · 서비스와 차별점</div>
+<section class="slide" id="service">
+<div class="kicker">서비스와 차별점</div>
 <h2 tabindex="-1">한 번의 실습이 <span class="accent">한 교대</span>가 됩니다</h2>
 <p class="lead">교육생은 자신의 가상 장애 티켓을 맡아, 근거를 찾고 조치한 뒤 다음 근무조에 넘깁니다.</p>
 <div class="grid">
@@ -84,11 +79,10 @@ a{color:var(--mint)}
 <div class="card"><h3>교대하고 복기</h3><p>해결 여부와 다음 작업을 인계합니다. 서버가 작업 이력을 근거로 평가하고, 키로가 실습 중 힌트를 줍니다.</p></div>
 </div>
 <div class="path">티켓 열기 → 진단과 근거 확인 → 가상 조치와 재검증 → 인계 확정 → 평가와 재실습</div>
-<details class="notes"><summary>발표자 노트</summary><p>“예를 들어 메모리를 교체해도 진단을 다시 하지 않으면 그 누락이 평가에 남습니다. 해결하지 못한 장애도 근거와 다음 작업을 남겨 교대할 수 있습니다.”</p></details>
 </section>
 
-<section class="slide" id="architecture" data-time="1:00–1:30">
-<div class="kicker">1:00–1:30 · 시스템 아키텍처</div>
+<section class="slide" id="architecture">
+<div class="kicker">시스템 아키텍처</div>
 <h2 tabindex="-1">서버가 상태를 기록하고<br><span class="accent">AI가 근거를 연결합니다</span></h2>
 <p class="lead">Docker Compose에서 Nginx가 React 화면과 FastAPI를 같은 출처로 제공합니다.</p>
 <div class="flow">
@@ -96,30 +90,28 @@ a{color:var(--mint)}
 <div class="card"><h3>FastAPI ↔ PostgreSQL</h3><p>티켓·이벤트·인계·평가를 보존합니다. pgvector로 승인된 SOP와 해결 사례의 관련 구절을 찾습니다.</p></div>
 <div class="card"><h3>Worker ↔ Gemini</h3><p>실행 문맥에서 서비스 Skill을 선택합니다. Function Calling으로 허용된 조회 도구를 실행하고 응답의 출처를 검증합니다.</p></div>
 </div>
-<details class="notes"><summary>발표자 노트</summary><p>“AI 장애 분석은 읽기 도구로 근거를 수집합니다. 키로의 실행 제안은 교육생이 승인한 뒤 서버 정책을 통과해야 합니다. 인계 확정 뒤에는 서버 규칙이 판정하고, AI는 판정 근거를 설명합니다. Gemini 키는 워커에만 둡니다.”</p></details>
 </section>
 
-<section class="slide" id="demo" data-time="1:30–4:30">
-<div class="kicker">1:30–4:30 · 실서비스 시연</div>
+<section class="slide" id="demo">
+<div class="kicker">실서비스 시연</div>
 <h2 tabindex="-1">메모리 ECC 경고에서<br><span class="accent">교대 인계까지</span></h2>
 <div class="split">
 <div>
 <ol class="steps">
-<li class="step"><time>0:45</time><div><h3>티켓과 근거 열기</h3><p>미리 로그인한 교육 회차에서 A1 슬롯 ECC 티켓을 엽니다. SOP를 검색하고 AI 분석의 출처를 확인합니다.</p></div></li>
-<li class="step"><time>1:10</time><div><h3>가상 교체와 재진단</h3><p>키로에게 다음 확인 항목을 묻습니다. 티켓에서 교체 조건을 확인하고 가상 교체와 재진단을 기록합니다.</p></div></li>
-<li class="step"><time>1:05</time><div><h3>인계 확정과 평가</h3><p>조치 결과와 다음 작업을 검토한 뒤 인계를 확정합니다. 준비된 평가 화면에서 판정 근거를 엽니다.</p></div></li>
+<li class="step"><div><h3>티켓과 근거 열기</h3><p>미리 로그인한 교육 회차에서 A1 슬롯 ECC 티켓을 엽니다. SOP를 검색하고 AI 분석의 출처를 확인합니다.</p></div></li>
+<li class="step"><div><h3>가상 교체와 재진단</h3><p>키로에게 다음 확인 항목을 묻습니다. 티켓에서 교체 조건을 확인하고 가상 교체와 재진단을 기록합니다.</p></div></li>
+<li class="step"><div><h3>인계 확정과 평가</h3><p>조치 결과와 다음 작업을 검토한 뒤 인계를 확정합니다. 준비된 평가 화면에서 판정 근거를 엽니다.</p></div></li>
 </ol>
 </div>
 <div>
-<figure><a id="capture-link" href="02-ai-analysis.png" target="_blank" rel="noopener"><img id="capture" src="02-ai-analysis.png" alt="A1 슬롯 ECC 티켓의 분석 요약과 K1 인용 출처"></a><figcaption id="capture-caption">예비 화면 · Fake 공급자의 분석 결과와 티켓 인용</figcaption></figure>
+<figure><a id="capture-link" href="ppt/02-ai-analysis.png" target="_blank" rel="noopener"><img id="capture" src="ppt/02-ai-analysis.png" alt="A1 슬롯 ECC 티켓의 분석 요약과 K1 인용 출처"></a><figcaption id="capture-caption">예비 화면 · Fake 공급자의 분석 결과와 티켓 인용</figcaption></figure>
 <div class="actions refs" aria-label="예비 화면 선택"><button data-capture="0" aria-pressed="true">AI 분석</button><button data-capture="1" aria-pressed="false">첫 화면</button><button data-capture="2" aria-pressed="false">모바일</button></div>
 </div>
 </div>
-<details class="notes"><summary>발표자 노트</summary><p>시작 전에 서비스 탭에 로그인하고 ECC 티켓과 평가가 완료된 별도 회차를 준비합니다. 발표 중에는 서비스 탭으로 전환합니다. 분석이나 평가가 대기 중이면 준비된 결과를 엽니다. 서비스 연결이 끊기면 이 장의 저장된 화면에서 출처와 키로 위치를 설명합니다.</p></details>
 </section>
 
-<section class="slide" id="closing" data-time="4:30–5:00">
-<div class="kicker">4:30–5:00 · 교육 경험과 검증</div>
+<section class="slide" id="closing">
+<div class="kicker">교육 경험과 검증</div>
 <h2 tabindex="-1">어떤 근거로 조치했는지<br><span class="accent">다음 근무조에 설명할 수 있습니다</span></h2>
 <p class="lead">가상 조치, 재검증, 인계, 평가가 하나의 기록으로 이어져 교육생이 자신의 판단을 복기하고 다시 실습할 수 있습니다.</p>
 <div class="grid">
@@ -127,19 +119,18 @@ a{color:var(--mint)}
 <div class="card"><h3>실제 Gemini</h3><p>합성 입력에서 SOP 검색, 장애 분석, 인계와 키로의 대표 경로 확인</p></div>
 <div class="card"><h3>교육 효과</h3><p>현재 검증은 기능 동작과 사용 흐름 기준입니다. 실제 교육생의 학습 성과 측정은 남아 있습니다.</p></div>
 </div>
-<details class="notes"><summary>발표자 노트</summary><p>“교육생은 무엇을 확인했고 왜 그 조치를 했는지, 그리고 무엇을 다음 근무조에 남겼는지 확인할 수 있습니다. 이 흐름을 브라우저에서 검증했습니다.”</p></details>
 </section>
 
 <section class="slide verify" id="qa">
 <div class="kicker">질의응답 · 구현과 검증 근거</div>
 <h2 tabindex="-1">교육 서비스와 QA 운영</h2>
 <div class="grid">
-<div class="card"><h3>교육 회차와 평가</h3><p>회차별 티켓과 가상 호스트, 조치 카탈로그, 선행 조건 및 이력을 관리합니다. 인계 확정본과 이벤트에서 안전 절차, 근거 활용, 재검증, 인계 내용을 판정합니다.</p><small><a href="../phase3-simulation-report.md">시뮬레이션</a> · <a href="../phase4-evaluation-report.md">평가</a></small></div>
-<div class="card"><h3>RAG와 서비스 Skill</h3><p>Gemini 임베딩과 pgvector를 사용합니다. 서비스 Skill 6개는 SOP 검색, 티켓 분석, 문제 해결 안내, 가상 조치 안내, 교대 인계, 선제 지원입니다. 키로는 화면 문맥에 맞춰 힌트와 승인형 제안을 제공합니다.</p><small><a href="../AGENT.md">도구와 출처</a> · <a href="../agent-skills-validation.md">Skill 검증</a></small></div>
-<div class="card"><h3>MCP와 Playwright</h3><p>stdio MCP 서버가 Smoke 시작, QA 회귀 시작, 결과 조회를 제공합니다. Runner가 브라우저 실행 결과와 실패 Trace·스크린샷을 보존합니다.</p><small><a href="../mcp-test-automation-architecture.md">자동화 구조</a></small></div>
-<div class="card"><h3>Scheduler와 알림</h3><p>systemd 타이머 예제와 직접 CLI 예약 경로가 있습니다. CLI Smoke, 1회 재검증, SMTP Dry Run과 중복 알림 억제를 확인했습니다.</p><small><a href="../mcp-test-automation-validation.md">자동화 검증</a></small></div>
-<div class="card"><h3>Discord Bot</h3><p>지정 운영자가 결과 조회와 오류 분석을 요청합니다. 실제 Discord에서 승인 후 등록된 합성 QA 설정을 복원하고 MCP 재검증을 확인했습니다.</p><small><a href="../discord-operations-runbook.md">Discord 운영</a></small></div>
-<div class="card"><h3>배포와 검증 범위</h3><p>Docker Compose, Nginx, Alembic, 내부 DB 네트워크와 named volume으로 구성합니다. Ubuntu 운영 유닛 활성화, 공개 대상 Smoke, SMTP 실수신은 별도 검증 범위입니다.</p><small><a href="../DEPLOYMENT.md">배포</a> · <a href="../phase5-release-readiness-report.md">릴리스 준비 기록</a></small></div>
+<div class="card"><h3>교육 회차와 평가</h3><p>회차별 티켓과 가상 호스트, 조치 카탈로그, 선행 조건 및 이력을 관리합니다. 인계 확정본과 이벤트에서 안전 절차, 근거 활용, 재검증, 인계 내용을 판정합니다.</p><small><a href="phase3-simulation-report.md">시뮬레이션</a> · <a href="phase4-evaluation-report.md">평가</a></small></div>
+<div class="card"><h3>RAG와 서비스 Skill</h3><p>Gemini 임베딩과 pgvector를 사용합니다. 서비스 Skill 6개는 SOP 검색, 티켓 분석, 문제 해결 안내, 가상 조치 안내, 교대 인계, 선제 지원입니다. 키로는 화면 문맥에 맞춰 힌트와 승인형 제안을 제공합니다.</p><small><a href="AGENT.md">도구와 출처</a> · <a href="agent-skills-validation.md">Skill 검증</a></small></div>
+<div class="card"><h3>MCP와 Playwright</h3><p>stdio MCP 서버가 Smoke 시작, QA 회귀 시작, 결과 조회를 제공합니다. Runner가 브라우저 실행 결과와 실패 Trace·스크린샷을 보존합니다.</p><small><a href="mcp-test-automation-architecture.md">자동화 구조</a></small></div>
+<div class="card"><h3>Scheduler와 알림</h3><p>systemd 타이머 예제와 직접 CLI 예약 경로가 있습니다. CLI Smoke, 1회 재검증, SMTP Dry Run과 중복 알림 억제를 확인했습니다.</p><small><a href="mcp-test-automation-validation.md">자동화 검증</a></small></div>
+<div class="card"><h3>Discord Bot</h3><p>지정 운영자가 결과 조회와 오류 분석을 요청합니다. 실제 Discord에서 승인 후 등록된 합성 QA 설정을 복원하고 MCP 재검증을 확인했습니다.</p><small><a href="discord-operations-runbook.md">Discord 운영</a></small></div>
+<div class="card"><h3>배포와 검증 범위</h3><p>Docker Compose, Nginx, Alembic, 내부 DB 네트워크와 named volume으로 구성합니다. Ubuntu 운영 유닛 활성화, 공개 대상 Smoke, SMTP 실수신은 별도 검증 범위입니다.</p><small><a href="DEPLOYMENT.md">배포</a> · <a href="phase5-release-readiness-report.md">릴리스 준비 기록</a></small></div>
 </div>
 </section>
 
@@ -231,9 +222,9 @@ document.addEventListener('keydown', event => {
   if (event.key.toLowerCase() === 'f') toggleFullscreen();
 });
 const captures = [
-  ['02-ai-analysis.png', 'A1 슬롯 ECC 티켓의 분석 요약과 K1 인용 출처', 'Fake 공급자의 분석 결과와 티켓 인용'],
-  ['01-first-screen.png', '서비스 소개와 교육 계정 만들기 링크가 있는 로그인 화면', '서비스 진입과 교육 계정 로그인'],
-  ['03-mobile-qa.png', '모바일 티켓의 SOP 검색과 AI 분석 및 키로 화면', '모바일 SOP 검색과 키로 진입점']
+  ['ppt/02-ai-analysis.png', 'A1 슬롯 ECC 티켓의 분석 요약과 K1 인용 출처', 'Fake 공급자의 분석 결과와 티켓 인용'],
+  ['ppt/01-first-screen.png', '서비스 소개와 교육 계정 만들기 링크가 있는 로그인 화면', '서비스 진입과 교육 계정 로그인'],
+  ['ppt/03-mobile-qa.png', '모바일 티켓의 SOP 검색과 AI 분석 및 키로 화면', '모바일 SOP 검색과 키로 진입점']
 ];
 const captureButtons = [...document.querySelectorAll('[data-capture]')];
 captureButtons.forEach(button => button.addEventListener('click', () => {
