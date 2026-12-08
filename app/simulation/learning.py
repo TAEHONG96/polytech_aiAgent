@@ -10,17 +10,18 @@ from app.agent.schemas import StrictInput
 from app.db import Database
 from app.http import ApiError
 from app.knowledge.models import SopDocument
-from app.knowledge.search import incident_scope
+from app.knowledge.search import incident_scope, sop_scope
 from app.models import Ticket, TicketEvent
 from app.simulation.access import OwnedRun, WritableRun
 from app.simulation.corpus_actions import DECISIONS, DIAGNOSTICS, INTERVENTIONS
 from app.simulation.models import LearningEvent, ScenarioIncident, SimulationRun
+from app.simulation.post_recovery import ACTIONS, ACTION_ALIASES
 from app.tickets import ticket_by_id
 
 router = APIRouter(prefix="/simulation-runs/{run_id}", tags=["training evidence"])
 APPLIED_ACTIONS = {
     "CHECK_SERVER_STATUS", "RUN_BMC_DIAGNOSTICS", "CHECK_MEMORY", "CHECK_STORAGE", "REPLACE_MEMORY", "RERUN_DIAGNOSTICS",
-} | DIAGNOSTICS | INTERVENTIONS | DECISIONS
+} | DIAGNOSTICS | INTERVENTIONS | DECISIONS | ACTIONS.keys() | ACTION_ALIASES.keys()
 SourceKind = Literal["HOST_HISTORY", "SOP"]
 
 
@@ -38,7 +39,7 @@ def learning_source(db: Session, ticket: Ticket, kind: str, source_id: UUID) -> 
             ScenarioIncident.scenario_host_id == ticket.scenario_host_id,
         )
     elif kind == "SOP":
-        query = select(SopDocument.id).where(SopDocument.id == source_id, SopDocument.training_approved.is_(True))
+        query = select(SopDocument.id).where(SopDocument.id == source_id, sop_scope(ticket.simulation_run_id))
     else:
         return False
     return db.scalar(query) is not None

@@ -38,6 +38,9 @@ class SopDocument(Base):
     size_bytes: Mapped[int]
     extracted_text: Mapped[str | None] = mapped_column(Text)
     training_approved: Mapped[bool] = mapped_column(server_default=false())
+    training_scenario_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("simulation_scenarios.id", name="fk_sop_training_scenario"),
+    )
     created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

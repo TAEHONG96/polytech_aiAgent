@@ -78,7 +78,9 @@ async function action(page: Page, label: string, message: RegExp) {
   await expect(card.getByText('수행 완료', { exact: true })).toBeVisible()
   await expect(card.getByText(message)).toBeVisible()
   await expect(button).toBeDisabled()
-  await expect(actions.locator('ol').getByText(message)).toBeVisible()
+  const history = actions.locator('.training-action-history')
+  if (await history.getAttribute('open') === null) await history.locator(':scope > summary').click()
+  await expect(history.locator('ol').getByText(message)).toBeVisible()
 }
 
 async function memoryActions(page: Page) {

@@ -254,7 +254,7 @@ def finalize_training(body: FinalizeInput, key: StartKey, db: Database, run: Fin
     now = utcnow()
     scenario = db.get(Scenario, run.scenario_id)
     snapshot = frozen_input(db, run, now, items, {str(item.ticket_id): item.next_action for item in content.open_items},
-                            warnings, scenario.config.get("guided_cases", {}))
+                            warnings, scenario, report.version + 1, data["content"])
     report.version += 1
     report.status = HandoverStatus.CONFIRMED
     report.confirmed_at, report.confirmed_by = now, run.user_id

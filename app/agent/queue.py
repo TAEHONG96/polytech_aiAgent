@@ -20,6 +20,7 @@ from app.handover.models import Handover, HandoverRevision, ShiftInstance, Shift
 from app.handover.service import snapshot_items
 from app.simulation.access import worker_scope
 from app.simulation.models import ScenarioShiftSlot, SimulationRun
+from app.simulation.post_support import collect, post_run
 from app.tickets import ticket_by_id
 from app.http import ApiError
 
@@ -151,6 +152,15 @@ async def execute(work: Work, model, usage: Usage) -> dict:
             return await draft_handover(shift_id=shift_id, items=items, user_id=work.requested_by, model=model,
                                         usage=usage, seconds=seconds, trace=lambda event: record_trace(work, event),
                                         run_id=work.simulation_run_id)
+        if work.simulation_run_id and work.ticket_id:
+            with Session(engine()) as db:
+                worker_scope(db, work.requested_by, work.simulation_run_id)
+                snapshot = collect(db, ticket_by_id(db, work.ticket_id, run_id=work.simulation_run_id), work.requested_by)
+            if snapshot is not None:
+                from app.agent.post_analysis import diagnose
+                return await diagnose(snapshot=snapshot, ticket_id=work.ticket_id, model=model,
+                                      toolbox=Toolbox(work.requested_by, work.ticket_id, run_id=work.simulation_run_id),
+                                      usage=usage, seconds=seconds, trace=lambda event: record_trace(work, event))
         return await investigate(
             request={"message": work.message, "ticket_id": str(work.ticket_id) if work.ticket_id else None},
             toolbox=Toolbox(work.requested_by, work.ticket_id, run_id=work.simulation_run_id),
@@ -160,7 +170,8 @@ async def execute(work: Work, model, usage: Usage) -> dict:
     finally:
         try:
             async with asyncio.timeout(2):
-                await model.close()
+                if model is not None:
+                    await model.close()
         except Exception as exc:
             logger.warning("agent client close failed type=%s", type(exc).__name__)
 
@@ -178,13 +189,18 @@ def process_agent_run(model_factory=generator) -> bool:
     answered_from_records = False
     try:
         with Session(engine()) as db:
+            in_post_run = bool(work.simulation_run_id and post_run(db, db.get(SimulationRun, work.simulation_run_id)))
             if work.companion is None or work.simulation_run_id is not None:
                 worker_scope(db, work.requested_by, work.simulation_run_id)
+            post_fallback = in_post_run and work.companion is not None
             if work.ticket_id is not None:
                 try:
-                    ticket_by_id(db, work.ticket_id, run_id=work.simulation_run_id)
+                    ticket = ticket_by_id(db, work.ticket_id, run_id=work.simulation_run_id)
                 except ApiError as exc:
                     raise PermissionError("Invalid analysis ticket scope") from exc
+                if in_post_run and work.companion is None:
+                    from app.simulation.post_recovery import for_ticket
+                    post_fallback = for_ticket(db, ticket) is not None
             if work.handover_id is not None:
                 if work.ticket_id is not None:
                     raise PermissionError("Invalid analysis parents")
@@ -196,12 +212,17 @@ def process_agent_run(model_factory=generator) -> bool:
             result = answer_without_model(work)
             answered_from_records = result is not None
         if not answered_from_records:
-            model = (generator(default_provider="gemini")
-                     if work.companion is not None and model_factory is generator else model_factory())
-            with Session(engine()) as db, db.begin():
-                run = owned_run(db, work)
-                run.provider = model.provider
-                run.model = model.model
+            try:
+                model = (generator(default_provider="gemini")
+                         if work.companion is not None and model_factory is generator else model_factory())
+            except AnalysisFailure:
+                if not post_fallback:
+                    raise
+            if model is not None:
+                with Session(engine()) as db, db.begin():
+                    run = owned_run(db, work)
+                    run.provider = model.provider
+                    run.model = model.model
             result = asyncio.run(execute(work, model, usage))
     except RunLost:
         return True
@@ -224,7 +245,7 @@ def process_agent_run(model_factory=generator) -> bool:
                 fail_run(run, failure)
             else:
                 run.status = RunStatus.SUCCEEDED
-                if answered_from_records:
+                if answered_from_records or model is None:
                     run.provider = "workflow"
                 run.result = result
                 run.finished_at = utcnow()

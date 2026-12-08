@@ -1,0 +1,22 @@
+x-post-recovery-env: &post-recovery-env
+  APP_ENV: simulation
+  APP_DB_NAME: polytech_post_recovery_qa
+  AGENT_PROVIDER: fake
+  GEMINI_API_KEY: ""
+services:
+  db:
+    environment:
+      POSTGRES_DB: polytech_post_recovery_qa
+  migrate:
+    environment: *post-recovery-env
+  api:
+    environment:
+      <<: *post-recovery-env
+      APP_TRAINING_REGISTRATION: "1"
+      APP_PUBLIC_TRAINING_REGISTRATION: "0"
+  worker:
+    environment: *post-recovery-env
+  test:
+    environment: *post-recovery-env
+    volumes:
+      - sop_files:/var/lib/polytech/sops

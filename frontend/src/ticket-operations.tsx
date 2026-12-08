@@ -7,6 +7,8 @@ import type { Event, Shift, Work } from './handover'
 import { ErrorNotice, Feedback } from './ui'
 import { useCompanionPart } from './companion/companion-context'
 
+type WorkEditor = Work | 'new' | 'completed' | null
+
 interface Operator { id: string; name: string; team_ids: string[] }
 interface IncomingHandover { summary: string; tickets: { ticket_id: string }[] }
 interface TrainingShift { crew_code: string; type: string; actor_type: string }
@@ -37,7 +39,7 @@ export function TicketOperations({ ticket, session, onVersion, trainingPath = ''
   const [shifts, setShifts] = useState<Shift[]>([])
   const [shiftId, setShiftId] = useState('')
   const [ownerId, setOwnerId] = useState('')
-  const [editing, setEditing] = useState<Work | 'new' | null>(null)
+  const [editing, setEditing] = useState<WorkEditor>(null)
   const [workDirty, setWorkDirty] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -45,9 +47,13 @@ export function TicketOperations({ ticket, session, onVersion, trainingPath = ''
   const path = trainingPath + '/tickets/' + ticket.id
   const team = shifts.find(shift => shift.id === shiftId)?.team_id
   const locked = readOnly || !!ticket.archived_at
+  const operationsBusy = busy || Boolean(trainingPath && data?.version !== ticket.version)
+  const task = typeof editing === 'object' ? editing : null
+  const recordingCompletedWork = editing === 'completed'
+  const editingCurrentShiftWork = recordingCompletedWork || task?.status === 'done'
   useCompanionPart('work', trainingPath ? { editing: workDirty && !locked } : undefined)
 
-  function editWork(work: Work | 'new' | null) {
+  function editWork(work: WorkEditor) {
     setWorkDirty(false)
     setEditing(work)
   }
@@ -120,8 +126,7 @@ export function TicketOperations({ ticket, session, onVersion, trainingPath = ''
       return
     }
     const due = nullable(form, 'due_at')
-    const task = editing && editing !== 'new' ? editing : null
-    const status = form.get('status')
+    const status = recordingCompletedWork ? 'done' : form.get('status')
     void save(task ? '/work/' + task.id : '/work', task ? 'PUT' : 'POST', {
       title, status,
       owner_id: trainingPath && status !== 'done' ? null : nullable(form, 'owner_id'),
@@ -130,7 +135,6 @@ export function TicketOperations({ ticket, session, onVersion, trainingPath = ''
     })
   }
 
-  const task = editing && editing !== 'new' ? editing : null
   const operations = data && (locked ? <dl className="details">
         <div><dt>담당 근무 회차</dt><dd>{shifts.find(shift => shift.id === data.shift_instance_id)?.team_name || '미배정'}</dd></div>
         <div><dt>담당자</dt><dd>{roster.find(user => user.id === data.owner_id)?.name || '미지정'}</dd></div>
@@ -143,19 +147,19 @@ export function TicketOperations({ ticket, session, onVersion, trainingPath = ''
             {shiftId && !shifts.some(shift => shift.id === shiftId) && <option value={shiftId}>기존 담당 회차</option>}
             {shifts.map(shift => <option key={shift.id} value={shift.id}>{shiftLabel(shift)}</option>)}
           </select></label>}
-          <label>담당자<select value={ownerId} onChange={event => setOwnerId(event.target.value)}>
+          <label>담당자<select disabled={operationsBusy} value={ownerId} onChange={event => setOwnerId(event.target.value)}>
             <option value="">미지정</option>
             {ownerId && !roster.some(user => user.id === ownerId && (trainingPath || team && user.team_ids.includes(team))) &&
               <option value={ownerId}>기존 담당자</option>}
             {roster.filter(user => trainingPath || team && user.team_ids.includes(team)).map(user => <option key={user.id} value={user.id}>{user.name}</option>)}
           </select></label>
-          <label className="full">주의사항<textarea name="warnings" maxLength={4000} rows={2}
+          <label className="full">주의사항<textarea disabled={operationsBusy} name="warnings" maxLength={4000} rows={2}
             placeholder="예: 재진단 결과를 확인한 뒤 호스트 상태를 변경하세요." defaultValue={data.warnings || ''} /></label>
-          <label>추가 승인<select name="approval_required" defaultValue={data.approval_required === null ? '' : String(data.approval_required)}>
+          <label>추가 승인<select disabled={operationsBusy} name="approval_required" defaultValue={data.approval_required === null ? '' : String(data.approval_required)}>
             <option value="">미확인</option><option value="true">승인 필요</option><option value="false">해당 없음</option>
           </select></label>
         </div>
-        <button className="secondary" disabled={busy}>업무 정보 저장</button>
+        <button className="secondary" disabled={operationsBusy}>업무 정보 저장</button>
       </form>)
   const workList = (workItems: Work[]) => <ul>{workItems.map(work => <li id={'work-' + work.id} className="work-line" key={work.id}>
           <div className="row"><strong>{work.title}</strong><span>{workStatuses[work.status]}</span>
@@ -167,13 +171,15 @@ export function TicketOperations({ ticket, session, onVersion, trainingPath = ''
           {work.note && <p className="knowledge-text">{work.note}</p>}
         </li>)}</ul>
   const workForm = !locked && editing && <form className="handover-actions" onSubmit={saveTask}
-    onChange={trainingPath ? () => setWorkDirty(true) : undefined} key={task?.id || 'new'}>
+    onChange={trainingPath ? () => setWorkDirty(true) : undefined} key={task?.id ?? (recordingCompletedWork ? 'completed' : 'new')}>
           <div className="fields">
-            <label>작업명<input name="title" maxLength={160} defaultValue={task?.title} required placeholder="예: 스토리지 응답 지연 재확인" /></label>
-            <label>작업 상태<select name="status" defaultValue={task?.status || (ticket.status === 'closed' ? 'done' : 'todo')}>
-              {Object.entries(workStatuses).filter(([key]) => ticket.status !== 'closed' || key === 'done')
-                .map(([key, value]) => <option key={key} value={key}>{value}</option>)}
-            </select></label>
+            <label>작업명<input name="title" maxLength={160} defaultValue={task?.title} required autoFocus={recordingCompletedWork}
+              placeholder="예: 스토리지 응답 지연 재확인" /></label>
+            {recordingCompletedWork ? <p>작업 상태 <strong>{workStatuses.done}</strong></p>
+              : <label>작업 상태<select name="status" defaultValue={task?.status || (ticket.status === 'closed' ? 'done' : 'todo')}>
+                {Object.entries(workStatuses).filter(([key]) => ticket.status !== 'closed' || key === 'done')
+                  .map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+              </select></label>}
             {(!trainingPath || task?.status === 'done') && <label>작업 담당자<select name="owner_id" defaultValue={task?.owner_id || ''}>
               <option value="">미지정</option>
               {roster.map(user => <option key={user.id} value={user.id}>{user.name}</option>)}
@@ -181,7 +187,8 @@ export function TicketOperations({ ticket, session, onVersion, trainingPath = ''
             {!trainingPath && <label>마감 시각 (KST)<input type="datetime-local" name="due_at"
               defaultValue={task?.due_at ? koreanInputDate.format(new Date(task.due_at)).replace(' ', 'T') : ''} /></label>}
             <label className="full">작업 메모<textarea name="note" rows={2} maxLength={4000}
-              placeholder="예: 대기열과 응답 시간을 비교해 지연이 지속되는지 기록" defaultValue={task?.note || ''} /></label>
+              placeholder={recordingCompletedWork ? '예: 완료한 작업, 확인 결과, 남은 위험을 기록'
+                : '예: 대기열과 응답 시간을 비교해 지연이 지속되는지 기록'} defaultValue={task?.note || ''} /></label>
           </div>
           <div className="row"><button disabled={busy}>작업 저장</button>
             <button type="button" className="secondary" disabled={busy} onClick={() => editWork(null)}>취소</button></div>
@@ -203,14 +210,18 @@ export function TicketOperations({ ticket, session, onVersion, trainingPath = ''
         {incoming && <p className="knowledge-text">{incoming.tickets.some(link => link.ticket_id === ticket.id)
           ? (incoming.summary || '인수 요약이 없습니다.') : '이전 근무조에서 인수한 내역이 없습니다.'}</p>}
       </section>
-      <section className="handover-actions training-work-segment">
-        <h3>현재 근무조 작업 이력</h3>
-        {operations}
+      <section id="current-shift-work" className="handover-actions training-work-segment" tabIndex={-1}>
+        <div className="training-heading">
+          <h3>현재 근무조 작업 이력</h3>
+          {data && !locked && !editing && <button type="button" className="secondary" disabled={operationsBusy}
+            onClick={() => editWork('completed')}>완료 작업 기록</button>}
+        </div>
+        {editingCurrentShiftWork && workForm}
         {completed.length > 0 && workList(completed)}
-        {task?.status === 'done' && workForm}
+        {operations}
         {data && <TicketHistory history={data.history} ticketId={ticket.id} ticketPath={path} />}
       </section>
-      <section className="handover-actions training-work-segment">
+      <section id="follow-up-work" className="handover-actions training-work-segment" tabIndex={-1}>
         <h3>다음 근무조 연계 예정</h3>
         {scheduleError ? <ErrorNotice message={scheduleError} /> : <dl className="details">
           <div><dt>인계 대상</dt><dd>{nextShift
@@ -221,7 +232,7 @@ export function TicketOperations({ ticket, session, onVersion, trainingPath = ''
         {data && <>
           {pending.length ? workList(pending) : <p>연계 예정 작업이 없습니다.</p>}
           {addWork}
-          {task?.status !== 'done' && workForm}
+          {!editingCurrentShiftWork && workForm}
         </>}
       </section>
     </> : data && <>

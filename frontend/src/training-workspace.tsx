@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ReportView } from './agent'
 import type { Run as Analysis } from './agent'
@@ -8,6 +8,8 @@ import { TicketOperations } from './ticket-operations'
 import { useCompanionPart } from './companion/companion-context'
 import { tutorTabId } from './companion/companion-tutor'
 import { TrainingEvaluation, TrainingHandover } from './training-evaluation'
+import { PostEvidenceDetails } from './training-post-evidence'
+import type { PostEvidence } from './training-post-evidence'
 import { trainingSourceHref } from './training-source'
 import { Badge, ErrorNotice, Feedback, Priority, TicketStatus } from './ui'
 
@@ -16,7 +18,17 @@ const kst = new Intl.DateTimeFormat('ko-KR', {
 })
 const date = (value: string) => kst.format(new Date(value))
 const origin = { INITIAL: '초기', CARRYOVER: '이월', USER_CREATED: '직접 등록' }
+type VerificationCheck = 'UNCONFIRMED' | 'INCONCLUSIVE' | 'PASS' | 'FAIL'
+type PostVerification = {
+  status: 'UNCONFIRMED' | 'VERIFICATION_PENDING' | 'VERIFICATION_FAILED' | 'HEALTHY'
+  checks: Record<'post' | 'inventory' | 'sel' | 'hardware' | 'os', VerificationCheck>
+  boot_session_id: string | null
+  service_rotation: string | null
+  work_record_complete: boolean
+}
 type TrainingTicket = Ticket & {
+  post_verification?: PostVerification
+  previous_shift_record?: boolean
   training_origin: keyof typeof origin; scenario_host_id: string | null
   related_sops?: { id: string; title: string; source_url: string }[]
 }
@@ -34,14 +46,15 @@ type Hit = { source_type: 'SOP' | 'TICKET' | 'INCIDENT'; source_id: string; titl
 type CatalogAction = {
   action_code: string; label: string; parameters: Record<string, string>; available: boolean
   blocked_reason: string | null; repeatable?: boolean; requires_note?: boolean
+  group?: string; input_fields?: Record<string, string>; input_options?: Record<string, string[]>
 }
 type Activity = {
-  action_id: string; action_code: string; kind: 'ACTION' | 'NOTE'; occurred_at: string
+  action_id: string; action_code: string; kind: 'ACTION' | 'NOTE' | 'REJECTION'; occurred_at: string
   event_sequence: number; ticket_version: number; note: string | null; result: ActionResult | null
 }
 
-type ActionResult = {
-  message: string; health: string; error_code: string | null
+type ActionResult = PostEvidence & {
+  message: string; health?: string; error_code?: string | null
   diagnostic_status?: 'ISSUE_FOUND' | 'NO_ISSUE' | 'INCONCLUSIVE' | 'NOT_APPLICABLE'
   observations?: { label: string; target?: string; window?: string; value: string | number | null; before?: string | number; unit?: string }[]
   unconfirmed?: string[]
@@ -61,6 +74,7 @@ function ActionResultDetails({ result }: { result: ActionResult }) {
           {entry.window && <small> · {entry.window}</small>}</dd>
       </div>
     })}</dl> : null}
+    <PostEvidenceDetails result={result} />
     {result.unconfirmed?.length ? <p><strong>미확인</strong> · {result.unconfirmed.join(', ')}</p> : null}
     {result.error_code && <small>{status ? '확인된 오류 코드' : '당시 호스트 장애 코드'} <code>{result.error_code}</code></small>}
     {!result.error_code && status && status !== 'NOT_APPLICABLE' && <small>{actionDiagnosisLabels[status]}</small>}
@@ -195,7 +209,8 @@ function TicketWorkspace({ base, ticketId, run, session }: { base: string; ticke
   const host = hosts.data?.items.find(item => item.id === ticket.data?.scenario_host_id)
   useCompanionPart('ticket', { phase: ticket.error ? 'error' : ticket.data ? 'ready' : 'loading', id: ticketId,
     number: ticket.data?.number, status: ticket.data?.status, severity: ticket.data?.severity,
-    origin: ticket.data?.training_origin, kind: host?.state.asset_kind })
+    origin: ticket.data?.training_origin, kind: host?.state.asset_kind,
+    version: ticket.data?.version, postVerification: ticket.data?.post_verification?.status })
   useSectionFocus(!!ticket.data)
   if (ticket.error) return <ErrorNotice message={ticket.error} onRetry={() => setVersion(v => v + 1)} />
   if (!ticket.data) return <p role="status">티켓을 불러오는 중입니다.</p>
@@ -203,7 +218,8 @@ function TicketWorkspace({ base, ticketId, run, session }: { base: string; ticke
   const asset = host?.state.asset_kind
   const health = host?.state.health
   const errorCode = host?.state.error_code
-  const readOnly = run.status !== 'ACTIVE' || !!current.archived_at
+  const inactive = run.status !== 'ACTIVE' || !!current.archived_at
+  const readOnly = inactive || Boolean(current.previous_shift_record)
   return <>
     <div className="training-hero"><div><p className="training-context"><code>{current.number}</code> · {origin[current.training_origin]}</p>
       <h1>{current.title}</h1><p>발생 {date(current.detected_at)} KST{incidents.data?.host && ` · ${incidents.data.host.hostname}`}</p></div>
@@ -219,7 +235,8 @@ function TicketWorkspace({ base, ticketId, run, session }: { base: string; ticke
       {readOnly ? <p>영향 범위: {current.impact ?? '기록 없음'}</p>
         : <TrainingImpact key={current.id} path={path} ticket={current} session={session} onVersion={setVersion} />}
       {current.resolution && <p>해결 기록 {current.resolution}</p>}
-      {!readOnly && <TrainingTransition path={path} ticket={current} session={session} onVersion={setVersion} />}
+      {!readOnly && <TrainingTransition path={path} ticket={current} session={session} onVersion={setVersion}
+        verificationRefreshing={ticket.data.version < latestVersion} />}
     </section><aside className="surface" aria-label="티켓 참고 정보">
       <h2>대상 시스템</h2>
       <dl className="details">
@@ -230,13 +247,14 @@ function TicketWorkspace({ base, ticketId, run, session }: { base: string; ticke
           <div><dt>호스트명</dt><dd><code>{host.hostname}</code></dd></div>
           <div><dt>호스트 키</dt><dd><code>{host.host_key}</code></dd></div>
           <div><dt>장애 분류</dt><dd>{asset ? (assetLabels[asset] ?? asset) : '미등록'}</dd></div>
-          <div><dt>현재 장애 코드</dt><dd>{errorCode ? <code>{errorCode}</code> : errorCode === null ? '오류 없음' : '미등록'}</dd></div>
-          <div><dt>현재 호스트 상태</dt><dd>{health ? (healthLabels[health] ?? health) : '미등록'}</dd></div>
+          {!current.post_verification && <><div><dt>현재 장애 코드</dt><dd>{errorCode ? <code>{errorCode}</code> : errorCode === null ? '오류 없음' : '미등록'}</dd></div>
+          <div><dt>현재 호스트 상태</dt><dd>{health ? (healthLabels[health] ?? health) : '미등록'}</dd></div></>}
         </>}
       </dl>
       {hosts.error ? <p role="alert">호스트 정보 조회 실패. {hosts.error}</p>
         : !hosts.data ? <p role="status">호스트 정보를 불러오는 중입니다.</p>
           : !host && <p>연결된 가상 호스트가 없습니다.</p>}
+      {current.post_verification && <PostVerificationSummary verification={current.post_verification} />}
       {!!current.related_sops?.length && <div>
         <h3>관련 SOP</h3>
         <ul>{current.related_sops.map(sop => <li key={sop.id}><a href={trainingSourceHref(sop.source_url)}>{sop.title}</a></li>)}</ul>
@@ -256,8 +274,32 @@ function TicketWorkspace({ base, ticketId, run, session }: { base: string; ticke
     </section>
     <Knowledge base={base} session={session} ticketId={ticketId} readOnly={readOnly} initialQuery={current.description} />
     <TrainingAnalysis base={base} path={path} session={session} readOnly={readOnly} />
-    <VirtualActions path={path} version={current.version} session={session} readOnly={readOnly} onVersion={setVersion} />
+    <VirtualActions path={path} version={current.version} session={session} readOnly={inactive} onVersion={setVersion}
+      postRecovery={Boolean(current.post_verification)} previousShift={Boolean(current.previous_shift_record)} />
     <div id="work" tabIndex={-1}><TicketOperations ticket={current} session={session} trainingPath={base} readOnly={readOnly} onVersion={setVersion} /></div>
+  </>
+}
+
+const verificationLabels = {
+  UNCONFIRMED: '미확인', VERIFICATION_PENDING: '검증 대기', VERIFICATION_FAILED: '검증 실패', HEALTHY: '정상화 확인 완료',
+}
+const verificationCheckLabels = { UNCONFIRMED: '미확인', INCONCLUSIVE: '자료 부족', PASS: '정상', FAIL: '실패' }
+
+function PostVerificationSummary({ verification }: { verification: PostVerification }) {
+  const { checks } = verification
+  return <>
+    <h3>기술적 정상화</h3>
+    <dl className="details" aria-live="polite">
+      <div><dt>판정</dt><dd>{verificationLabels[verification.status]}
+        {verification.boot_session_id && <> · <code>{verification.boot_session_id}</code></>}</dd></div>
+      <div><dt>POST</dt><dd>{verificationCheckLabels[checks.post]}</dd></div>
+      <div><dt>하드웨어</dt><dd>{verificationCheckLabels[checks.hardware]}
+        <small> · 인벤토리 {verificationCheckLabels[checks.inventory]} · SEL {verificationCheckLabels[checks.sel]}</small></dd></div>
+      <div><dt>OS</dt><dd>{verificationCheckLabels[checks.os]}</dd></div>
+      <div><dt>작업 결과 기록</dt><dd>{verification.work_record_complete ? '완료' : '미완료'}</dd></div>
+      <div><dt>서비스 운영</dt><dd>{verification.service_rotation === 'OOS' ? '운영 제외 (Out of Service)'
+        : verification.service_rotation ?? '미확인'}</dd></div>
+    </dl>
   </>
 }
 
@@ -270,13 +312,16 @@ function TrainingImpact({ path, ticket, session, onVersion }: {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const impact = String(new FormData(event.currentTarget).get('impact') ?? '').trim() || null
+    const form = new FormData(event.currentTarget)
+    const impact = String(form.get('impact') ?? '').trim() || null
+    const recheck = form.get('recheck')
+    const fields = typeof recheck === 'string' ? { recheck_at: recheck ? recheck + ':00+09:00' : null } : {}
     setBusy(true)
     setMessage('')
     setError('')
     try {
       const updated = await api<TrainingTicket>(path, {
-        method: 'PATCH', body: JSON.stringify({ expected_version: ticket.version, impact }),
+        method: 'PATCH', body: JSON.stringify({ expected_version: ticket.version, impact, ...fields }),
       }, session.csrf_token)
       onVersion(updated.version)
       setMessage('영향 범위를 저장했습니다. 인계 초안이 있으면 인계 자료를 다시 수집하세요.')
@@ -290,22 +335,39 @@ function TrainingImpact({ path, ticket, session, onVersion }: {
   return <form onSubmit={save}>
     <label>영향 범위<textarea name="impact" maxLength={4000} rows={2}
       placeholder="예: 컴퓨팅 노드 1대에 오류 발생, 사용자 영향 확인 중" defaultValue={ticket.impact ?? ''} /></label>
+    {ticket.post_verification && ticket.status === 'waiting' && <label>재확인 시각 (KST)
+      <input type="datetime-local" name="recheck" key={ticket.recheck_at}
+        defaultValue={ticket.recheck_at ? new Date(ticket.recheck_at).toLocaleString('sv-SE', {
+          timeZone: 'Asia/Seoul',
+        }).slice(0, 16).replace(' ', 'T') : ''} />
+    </label>}
     <button className="secondary" disabled={busy}>영향 범위 저장</button>
     {message && <p role="status">{message}</p>}
     {error && <p role="alert">{error}</p>}
   </form>
 }
 
-function TrainingTransition({ path, ticket, session, onVersion }: {
+function TrainingTransition({ path, ticket, session, onVersion, verificationRefreshing }: {
   path: string; ticket: TrainingTicket; session: Session; onVersion: (version: number) => void
+  verificationRefreshing: boolean
 }) {
   const [target, setTarget] = useState<Status | ''>('')
+  const [reason, setReason] = useState('')
+  const [resolution, setResolution] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   if (!ticket.allowed_transitions.length) return null
+  const verification = ticket.post_verification
+  const isResolve = target === 'resolved'
+  const canSubmit = Boolean(target && reason.trim() && (!isResolve || resolution.trim()))
+  const needsWorkRecord = isResolve && verification?.status === 'HEALTHY' && !verification.work_record_complete
+  const resolveHint = !isResolve || !verification ? '' : verificationRefreshing
+    ? '현재 검증 상태를 갱신하고 있습니다.' : verification.status !== 'HEALTHY'
+      ? '현재 부팅의 POST, 인벤토리, SEL, OS 검증을 확인하세요.' : ''
 
   async function transition(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy || !canSubmit) return
     if (busy) return
     const form = event.currentTarget
     const data = new FormData(form)
@@ -320,26 +382,41 @@ function TrainingTransition({ path, ticket, session, onVersion }: {
     try {
       const saved = await api<TrainingTicket>(path + '/transitions', {
         method: 'POST', body: JSON.stringify({ expected_version: ticket.version, to_status: target,
-          reason, resolution: target === 'resolved' ? resolution : undefined }),
+          reason: reason.trim(), resolution: isResolve ? resolution.trim() : undefined }),
       }, session.csrf_token)
-      form.reset()
       setTarget('')
+      setReason('')
+      setResolution('')
       onVersion(saved.version)
-    } catch (failure) { setError(errorMessage(failure)) }
-    finally { setBusy(false) }
+    } catch (failure) {
+      setError(errorMessage(failure))
+      if (failure instanceof ApiError) {
+        const updatedVersion = failure.details?.ticket_version ?? failure.details?.current_version
+        if (typeof updatedVersion === 'number' && updatedVersion > ticket.version) onVersion(updatedVersion)
+      }
+    } finally { setBusy(false) }
   }
 
   return <details className="training-details">
     <summary>티켓 상태 변경</summary>
     <form onSubmit={transition}>
       {error && <p className="notice" role="alert">{error}</p>}
-      <label>다음 상태<select required value={target} onChange={event => setTarget(event.target.value as Status | '')}>
+      <label>다음 상태<select required value={target} onChange={event => {
+        setTarget(event.target.value as Status | '')
+        setError('')
+      }}>
         <option value="">선택</option>{ticket.allowed_transitions.map(state => <option key={state} value={state}>{statuses[state]}</option>)}
       </select></label>
-      <label>변경 사유<textarea name="reason" rows={2} maxLength={4000} required placeholder="예: 재진단에서 오류가 사라져 해결로 변경" /></label>
-      {target === 'resolved' && <label>해결 요약<textarea name="resolution" rows={2} maxLength={4000} required
+      <label>변경 사유<textarea name="reason" rows={2} maxLength={4000} required
+        value={reason} onChange={event => setReason(event.target.value)}
+        placeholder="예: 재진단에서 오류가 사라져 해결로 변경" /></label>
+      {isResolve && <label>해결 요약<textarea name="resolution" rows={2} maxLength={4000} required
+        value={resolution} onChange={event => setResolution(event.target.value)}
         placeholder="예: 가상 메모리 교체 후 재진단에서 정상 확인" /></label>}
-      <button disabled={busy || !target}>상태 저장</button>
+      {resolveHint && !error && <p><a href="#actions">{resolveHint}</a></p>}
+      {needsWorkRecord && <p><a href="#current-shift-work">완료 작업 메모</a>{error ? ' · ' : ' 또는 '}
+        <a href="#action-note">자유 메모</a>{!error && '에 작업 결과를 기록하세요.'}</p>}
+      <button disabled={busy || !canSubmit}>상태 저장</button>
     </form>
   </details>
 }
@@ -582,23 +659,13 @@ function TrainingAnalysis({ base, path, session, readOnly }: { base: string; pat
   return <section id="analysis" className="surface training-analysis" tabIndex={-1}>
     <div className="training-heading"><h2>AI 분석과 권고</h2><Badge tone="info">AI 참고 자료</Badge></div>
     <p className="meta">호스트 이력과 SOP를 대조한 뒤 판단하세요. 조치 결과는 가상 조치 기록에서 확인할 수 있습니다.</p>
-    <ErrorNotice message={error} />
-    {!readOnly && <>
-      <div className="sample-prompts" role="group" aria-label="예시 분석 질문">
-        <span className="meta">빠른 예시:</span>
-        {trainingAnalysisSamples.map(sample => (
-          <button key={sample.label} type="button" className="secondary sample-chip" disabled={pending || active}
-            onClick={() => { setQuestion(sample.question); void startAnalysis(sample.question) }}>{sample.label}</button>
-        ))}
-      </div>
-      <form onSubmit={analyze} className="row">
-        <label>분석 질문<textarea name="question" rows={2} maxLength={2000} required value={question}
-          onChange={e => setQuestion(e.target.value)}
-          placeholder="예: 메모리 오류의 가능한 원인과 다음 점검 순서를 알려줘" /></label>
-        <button disabled={pending || active}>{pending ? '요청 중…' : active ? '분석 진행 중' : '분석 요청'}</button>
-      </form>
-    </>}
-    {active && <Feedback>AI가 호스트 이력과 승인 SOP를 조회하며 분석 중입니다… (최대 수십 초 소요될 수 있습니다)</Feedback>}
+    {error && <p role="alert">{error}</p>}
+    {!readOnly && <form onSubmit={analyze} className="training-entry-form">
+      <label>분석 질문<textarea name="question" rows={2} maxLength={2000} required
+        placeholder="예: 메모리 오류의 가능한 원인과 다음 점검 순서를 알려줘" /></label>
+      <button disabled={pending || active}>{pending ? '요청 중…' : active ? '분석 진행 중' : '분석 요청'}</button>
+    </form>}
+    {active && <Feedback>분석 중입니다.</Feedback>}
     {analysis?.error && <div className="notice" role="alert"><strong>AI 분석 실패</strong><p>{analysis.error.message}</p>
       <p>호스트 이력과 SOP, 가상 조치 및 인계는 계속 사용할 수 있습니다.</p>
       {analysis.error.retryable && !readOnly && <button type="button" className="secondary" disabled={pending || active}
@@ -616,8 +683,9 @@ function TrainingAnalysis({ base, path, session, readOnly }: { base: string; pat
   </section>
 }
 
-function VirtualActions({ path, version, readOnly, session, onVersion }: {
+function VirtualActions({ path, version, readOnly, session, onVersion, postRecovery, previousShift }: {
   path: string; version: number; readOnly: boolean; session: Session; onVersion: (version: number) => void
+  postRecovery: boolean; previousShift: boolean
 }) {
   const [state, setState] = useState<{ catalog: CatalogAction[]; activity: Activity[] }>()
   const [error, setError] = useState('')
@@ -651,7 +719,12 @@ function VirtualActions({ path, version, readOnly, session, onVersion }: {
       return true
     } catch (failure) {
       setError(errorMessage(failure))
-      if (failure instanceof ApiError) request.current = null
+      if (failure instanceof ApiError) {
+        request.current = null
+        const serverVersion = failure.code === 'VERSION_CONFLICT' ? failure.details?.current_version
+          : failure.code === 'ACTION_PRECONDITION_FAILED' ? failure.details?.ticket_version : undefined
+        if (typeof serverVersion === 'number' && serverVersion > version) onVersion(serverVersion)
+      }
       return false
     } finally { setBusy(false) }
   }
@@ -662,45 +735,83 @@ function VirtualActions({ path, version, readOnly, session, onVersion }: {
   }
   const latestActions = new Map(state?.activity.filter(event => event.kind === 'ACTION')
     .map(event => [event.action_code, event]))
+  const spares = latestActions.get('LIST_SPARE_DIMMS')?.result?.dimms
+  const usedSpares = new Set(state?.activity.filter(event => event.action_code === 'REPLACE_DIMM')
+    .map(event => event.result?.work_receipt?.installed.part_id))
+  const groups = new Map<string, CatalogAction[]>()
+  for (const action of state?.catalog ?? []) {
+    const group = action.group ?? ''
+    const actions = groups.get(group)
+    if (actions) actions.push(action)
+    else groups.set(group, [action])
+  }
   return <section id="actions" className="surface" tabIndex={-1}>
-    <h2>가상 조치와 자유 메모</h2>
+    <h2>{previousShift ? '이전 근무조 완료 확인' : '가상 조치와 자유 메모'}</h2>
     {error && <p role="alert">{error}</p>}
     {!state && !error && <p role="status">조치 카탈로그를 불러오는 중입니다.</p>}
     {busy && <p role="status">실습 행동을 저장하고 있습니다.</p>}
     {state?.catalog.length === 0 && <p>이 시나리오 버전에는 가상 조치 카탈로그가 없습니다.</p>}
-    <ul className="training-grid training-actions">{state?.catalog.map(action => {
-      const completed = latestActions.get(action.action_code)
-      const disabled = readOnly || busy || (Boolean(completed) && !action.repeatable) || !action.available
-      return <li className="training-tile" key={action.action_code}>
-        {action.requires_note && !completed && !readOnly ? <form onSubmit={event => {
-          event.preventDefault()
-          const note = String(new FormData(event.currentTarget).get('observation') ?? '')
-          void perform(action.action_code, action.parameters, note)
-        }}>
-          <label>관측·인계 내용<textarea name="observation" required disabled={disabled} maxLength={4000} rows={2}
-            placeholder="예: 08:12에 응답이 회복됐지만 오류 재발 여부는 확인 중" /></label>
-          <button className="secondary" disabled={disabled}>{action.label}</button>
-        </form> : <button type="button" className="secondary" disabled={disabled}
-          onClick={() => void perform(action.action_code, action.parameters)}>{action.label}</button>}
-        {completed ? <div role="status">
-          <strong>{action.repeatable ? '최근 수행 결과' : '수행 완료'}</strong>
-          {completed.result && <ActionResultDetails result={completed.result} />}
-          {completed.note && <p className="knowledge-text">{completed.note}</p>}
-        </div> : action.blocked_reason && <small>{action.blocked_reason}</small>}
-      </li>
-    })}</ul>
-    {!readOnly && <form onSubmit={note} className="row">
+    {[...groups].map(([group, actions]) => <Fragment key={group}>
+      {group && <h3>{group}</h3>}
+      <ul className="training-grid training-actions">{actions.map(action => {
+        const completed = latestActions.get(action.action_code)
+        const disabled = readOnly || busy || (Boolean(completed) && !action.repeatable) || !action.available
+        const fields = Object.entries(action.input_fields ?? {})
+        const needsNote = action.requires_note && !completed
+        return <li className="training-tile" key={action.action_code}>
+          {(fields.length > 0 || needsNote) && !readOnly ? <form onSubmit={event => {
+            event.preventDefault()
+            const values = new FormData(event.currentTarget)
+            const parameters = { ...action.parameters }
+            for (const [name] of fields) parameters[name] = String(values.get(name) ?? '').trim()
+            const note = needsNote ? String(values.get('observation') ?? '') : undefined
+            void perform(action.action_code, parameters, note)
+          }}>
+            {fields.map(([name, label]) => {
+              const options = action.input_options?.[name]
+              const isSpare = name === 'spare_id'
+              return <label key={name}>{label}
+                {options || isSpare ? <select name={name} required disabled={disabled} defaultValue="">
+                  <option value="" disabled>선택</option>
+                  {options?.map(option => <option key={option} value={option}>{option}</option>)}
+                  {isSpare && spares?.map(part => <option key={part.part_id} value={part.part_id}
+                    disabled={!part.available || usedSpares.has(part.part_id)}>{part.part_id}</option>)}
+                </select> : <input name={name} required disabled={disabled} defaultValue={action.parameters[name]} maxLength={64} />}
+              </label>
+            })}
+            {action.input_fields?.spare_id && !spares && <small>예비 DIMM을 조회하면 회차 부품을 선택할 수 있습니다.</small>}
+            {needsNote && <label>관측·인계 내용<textarea name="observation" required disabled={disabled}
+              maxLength={4000} rows={2} placeholder="예: 08:12에 응답이 회복됐지만 오류 재발 여부는 확인 중" /></label>}
+            <button className="secondary" disabled={disabled}>{action.label}</button>
+          </form> : <button type="button" className="secondary" disabled={disabled}
+            onClick={() => void perform(action.action_code, action.parameters)}>{action.label}</button>}
+          {action.blocked_reason && (!completed || action.group) && <small>{action.blocked_reason}</small>}
+          {completed && <div role="status">
+            <strong>{action.repeatable ? '최근 수행 결과' : '수행 완료'}</strong>
+            {completed.result && <ActionResultDetails result={completed.result} />}
+            {completed.note && <p className="knowledge-text">{completed.note}</p>}
+          </div>}
+        </li>
+      })}</ul>
+    </Fragment>)}
+    {!readOnly && !previousShift && <form id="action-note" className="training-entry-form" onSubmit={note} tabIndex={-1}>
       <label>자유 메모<textarea name="note" required maxLength={4000} rows={2}
-        placeholder="예: BMC 진단에서 확인한 오류 코드를 티켓에 기록함" /></label>
+        placeholder={postRecovery ? '작업 결과, 잔여 위험이나 후속 업무를 기록하세요.'
+          : '예: BMC 진단에서 확인한 오류 코드를 티켓에 기록함'} /></label>
       <button disabled={busy}>메모 저장</button>
     </form>}
-    <h3>조치·메모 기록</h3>
-    {state?.activity.length === 0 && <p>아직 저장된 조치나 메모가 없습니다.</p>}
-    <ol>{state?.activity.map(event => <li key={event.action_id}>
-      <strong>{event.kind === 'NOTE' ? '자유 메모' : state.catalog.find(action => action.action_code === event.action_code)?.label ?? event.action_code}</strong>
-      {' · '}{date(event.occurred_at)} KST · 기록 {event.event_sequence}
-      {event.result && <ActionResultDetails result={event.result} />}
-      {event.note && <p className="knowledge-text">{event.note}</p>}
-    </li>)}</ol>
+    {state && <details className="training-timeline training-action-history">
+      <summary>조치·메모 기록 ({state.activity.length}건)</summary>
+      {state.activity.length === 0 ? <p>아직 저장된 조치나 메모가 없습니다.</p> :
+        <ol>{state.activity.map(event => <li key={event.action_id}>
+          <strong>{event.kind === 'NOTE' ? '자유 메모' : state.catalog.find(action => action.action_code === event.action_code)?.label ??
+            ({ VERIFY_POST: 'POST 정상화 검증', VERIFY_HARDWARE: '하드웨어 정상화 검증', RESOLVE_TICKET: '티켓 해결' } as Record<string, string>)[event.action_code]
+            ?? event.action_code}</strong>
+          {event.kind === 'REJECTION' && ' · 조치 거절'}
+          {' · '}{date(event.occurred_at)} KST · 기록 {event.event_sequence}
+          {event.result && <ActionResultDetails result={event.result} />}
+          {event.note && <p className="knowledge-text">{event.note}</p>}
+        </li>)}</ol>}
+    </details>}
   </section>
 }

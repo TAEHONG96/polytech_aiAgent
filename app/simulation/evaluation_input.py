@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session
 from app.handover.models import TicketWork
 from app.handover.snapshot import work_view
 from app.models import Ticket, TicketEvent
-from app.simulation.models import LearningEvent, ScenarioTicketTemplate, SimulationRun, SimulationRunHost
+from app.simulation.models import LearningEvent, ScenarioHost, ScenarioTicketTemplate, SimulationRun, SimulationRunHost
+from app.simulation.post_evaluation_input import post_ticket_input, support_by_ticket
+from app.simulation.post_recovery import RULE_VERSION as POST_RULE_VERSION, is_post_recovery
 
 ELIGIBLE = {"INITIAL", "CARRYOVER"}
 RESOLVED = {"resolved", "closed"}
@@ -22,11 +24,15 @@ def ticket_versions(db: Session, run: SimulationRun) -> dict[str, int]:
 
 
 def frozen_input(db: Session, run: SimulationRun, now: datetime, items: list[dict],
-                 open_items: dict, warnings: list[dict], guided_cases: dict) -> dict:
-    rows = db.execute(select(Ticket, ScenarioTicketTemplate.template_key, SimulationRunHost.state).outerjoin(
+                 open_items: dict, warnings: list[dict], scenario, revision: int, content: dict) -> dict:
+    guided_cases = scenario.config.get("guided_cases", {})
+    post_rules = is_post_recovery(scenario) and scenario.config["evaluation_rule_version"] == POST_RULE_VERSION
+    rows = db.execute(select(Ticket, ScenarioTicketTemplate, SimulationRunHost.state, ScenarioHost).outerjoin(
         ScenarioTicketTemplate, ScenarioTicketTemplate.id == Ticket.scenario_ticket_template_id,
     ).join(SimulationRunHost, (SimulationRunHost.simulation_run_id == run.id)
-           & (SimulationRunHost.scenario_host_id == Ticket.scenario_host_id)).where(
+           & (SimulationRunHost.scenario_host_id == Ticket.scenario_host_id)).join(
+        ScenarioHost, ScenarioHost.id == SimulationRunHost.scenario_host_id,
+    ).where(
         Ticket.simulation_run_id == run.id,
     ).order_by(Ticket.number)).all()
     work = defaultdict(list)
@@ -52,7 +58,9 @@ def frozen_input(db: Session, run: SimulationRun, now: datetime, items: list[dic
         })
     selected = {item["id"] for item in items}
     tickets = []
-    for ticket, key, state in rows:
+    support = support_by_ticket(db, run, now) if post_rules else None
+    for ticket, template, state, host in rows:
+        key = template.template_key if template else None
         tid = str(ticket.id)
         timeline = sorted(events[ticket.id], key=lambda event: event["sequence"])
         case = guided_cases.get(str(ticket.scenario_host_id))
@@ -67,6 +75,14 @@ def frozen_input(db: Session, run: SimulationRun, now: datetime, items: list[dic
             "warnings": [entry["code"] for entry in warnings if entry.get("ticket_id") == tid],
             "activity_status": "ATTEMPTED" if any(event["type"] in ATTEMPTS for event in timeline) else "NOT_ATTEMPTED",
             **({"guided_actions": [step["code"] for step in case["steps"]]} if case else {}),
+            **({"post_evaluation": {
+                **post_ticket_input(db, run, ticket, key, state, host, template, timeline),
+                "support": {"coverage": support["coverage"], "offers": support["offers"].get(ticket.id, [])},
+            }} if support is not None else {}),
         })
-    return jsonable_encoder({"schema": 1, "last_event_sequence": run.last_event_sequence, "finalized_at": now,
-                             "tickets": tickets, "warnings": warnings})
+    snapshot = {"schema": 2 if post_rules else 1, "last_event_sequence": run.last_event_sequence,
+                "finalized_at": now, "tickets": tickets, "warnings": warnings}
+    if post_rules:
+        snapshot.update(scenario={"key": scenario.scenario_key, "version": scenario.version},
+                        rule_version=POST_RULE_VERSION, handover={"revision": revision, "content": content})
+    return jsonable_encoder(snapshot)

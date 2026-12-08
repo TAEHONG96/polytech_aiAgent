@@ -90,7 +90,15 @@ export function isContextHintId(id: string) {
   return Object.hasOwn(rules, id)
 }
 
+export function stopPostHints(context: CompanionPageContext) {
+  const { ticket, run } = context.resources
+  return Boolean(ticket?.postVerification && (ticket.postVerification === 'HEALTHY'
+    || ticket.status === 'resolved' || ticket.status === 'closed' || run?.status !== 'ACTIVE'))
+}
+
 export function selectHints(context: CompanionPageContext, events: CompanionEvent[]) {
+  // The POST ticket's adaptive offers come from the server's evidence-based policy.
+  if (context.resources.ticket?.postVerification) return []
   return events.flatMap((event): CompanionHint[] => {
     const rule = rules[event.type]
     if (!rule || context.userRole !== 'trainee') return []

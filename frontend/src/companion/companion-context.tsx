@@ -8,7 +8,8 @@ export type ResourcePhase = 'loading' | 'ready' | 'empty' | 'error'
 type ContextParts = {
   run: { phase: ResourcePhase; status?: SimulationStatus; scenario?: string }
   tickets: { phase: ResourcePhase }
-  ticket: { phase: ResourcePhase; id?: string; number?: string; status?: Status; severity?: Severity; kind?: string; origin?: string }
+  ticket: { phase: ResourcePhase; id?: string; number?: string; status?: Status; severity?: Severity; kind?: string; origin?: string;
+    version?: number; postVerification?: 'UNCONFIRMED' | 'VERIFICATION_PENDING' | 'VERIFICATION_FAILED' | 'HEALTHY' }
   search: { phase: ResourcePhase; kind: 'sop' | 'case'; request: number; tutorReceipt?: string }
   analysis: { phase: ResourcePhase; id?: string }
   incoming: { phase: ResourcePhase }

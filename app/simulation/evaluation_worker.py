@@ -21,8 +21,13 @@ from app.simulation.evaluation_rules import grade
 from app.simulation.guided_actions import GUIDED_RULE_VERSION
 from app.simulation.models import SimulationEvaluation as Evaluation, SimulationRun, SimulationTicketEvaluation as Entry
 from app.simulation.network_actions import NETWORK_RULE_VERSION
+from app.simulation.post_evaluation import grade_post
+from app.simulation.post_recovery import (
+    NETWORK_TICKET, PREVIOUS_TICKET, RULE_VERSION as POST_RULE_VERSION, SCENARIO as POST_SCENARIO, TICKET_KEY,
+)
 
 logger = logging.getLogger(__name__)
+POST_TICKETS = {TICKET_KEY, NETWORK_TICKET, PREVIOUS_TICKET}
 STAGES = ("rules", "explanation")
 MAX_ATTEMPTS = 3
 LEASE = timedelta(seconds=120)
@@ -30,7 +35,8 @@ RULE_VERSIONS = {"dco-basic-1.0": grade, "dco-basic-1.1": grade,
                  "synthetic-corpus-1": partial(grade, flexible=True),
                  GUIDED_RULE_VERSION: partial(grade, flexible=True, guided_training=True),
                  BMC_RULE_VERSION: partial(grade, flexible=True, bmc_pilot=True),
-                 NETWORK_RULE_VERSION: partial(grade, flexible=True, network_pilot=True)}
+                 NETWORK_RULE_VERSION: partial(grade, flexible=True, network_pilot=True),
+                 POST_RULE_VERSION: grade_post}
 
 
 @dataclass(frozen=True)
@@ -104,7 +110,8 @@ def publish(work: Claim, results: dict) -> bool:
                 entry.explanation = result
         if work.stage == "rules":
             row.rule_summary = dict(counts)
-            change(row, "explanation", status="PENDING", available_at=now)
+            if row.rule_version != POST_RULE_VERSION:
+                change(row, "explanation", status="PENDING", available_at=now)
         change(row, work.stage, status="READY", lease_token=None, lease_until=None, error=None)
         row.updated_at = now
         return True
@@ -143,7 +150,8 @@ def process(stage: str, model_factory=generator) -> bool:
     try:
         with Session(engine()) as db:
             row = db.get(Evaluation, work.evaluation_id)
-            tickets = [ticket for ticket in row.input_snapshot["tickets"] if ticket["origin"] in ELIGIBLE]
+            snapshot = row.input_snapshot
+            tickets = [ticket for ticket in snapshot["tickets"] if ticket["origin"] in ELIGIBLE]
             report_id = str(row.handover_id)
             version = row.rule_version
             if stage == "explanation":
@@ -153,7 +161,19 @@ def process(stage: str, model_factory=generator) -> bool:
             rule_engine = RULE_VERSIONS.get(version)
             if rule_engine is None:
                 raise AnalysisFailure("EVALUATION_UNKNOWN_RULE_VERSION", "지원되는 평가 규칙 버전을 확인하세요.")
+            if version == POST_RULE_VERSION and (
+                snapshot.get("scenario") != {"key": POST_SCENARIO[0], "version": POST_SCENARIO[1]}
+                or snapshot.get("rule_version") != POST_RULE_VERSION
+            ):
+                # Older private QA snapshots have no scenario metadata but have the three fixed template keys.
+                if snapshot.get("schema") != 1 or {ticket["key"] for ticket in tickets} != POST_TICKETS:
+                    raise AnalysisFailure("EVALUATION_UNKNOWN_RULE_VERSION", "POST 평가 입력의 시나리오 버전을 확인하세요.")
             results = {ticket["id"]: rule_engine(ticket, report_id) for ticket in tickets}
+            if version == POST_RULE_VERSION and any(
+                part["code"] == "unsafe_execution" for item in results.values()
+                for rule in item["rules"] for part in rule["details"]
+            ):
+                logger.error("POST physical work succeeded without safety prerequisites evaluation=%s", work.evaluation_id)
         else:
             results = asyncio.run(feedback(model_factory(), tickets, recorded))
         publish(work, results)

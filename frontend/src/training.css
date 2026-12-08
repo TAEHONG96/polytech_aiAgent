@@ -83,11 +83,18 @@
 .training-picker button[aria-pressed=true] { background: #dff2f1; border-color: #12676d; }
 .training-ticket-evaluation { padding-top: 1rem; border-top: 1px solid var(--line); }
 .training-details summary { cursor: pointer; color: #11596d; font-weight: 700; margin-bottom: .65rem; }
+.training-actions > .training-tile, .training-actions form, .training-actions form label, .training-action-result {
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.training-actions :is(input, select, textarea, button) { min-inline-size: 0; max-inline-size: 100%; }
 .training-actions button { justify-self: stretch; }
 .training-action-result { display: grid; gap: .3rem; overflow-wrap: anywhere; }
 .training-action-result dl { display: grid; gap: .25rem; margin: .25rem 0; }
 .training-action-result dl div { padding-left: .5rem; border-left: 2px solid var(--line); }
 .training-action-result p { margin: 0; }
+.training-entry-form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.training-action-history { margin-block-start: 1rem; }
 .training-sop { max-width: 72ch; }
 .training-sop h2 { margin-top: 1.4rem; }
 .training-sop li + li { margin-top: .35rem; }
@@ -101,6 +108,7 @@
   .training-shell .fields, .training-shell .details { grid-template-columns: 1fr; }
   .training-shell #schedule .training-shifts { grid-template-columns: 1fr; }
   .training-shell form.row { display: grid; }
+  .training-entry-form { grid-template-columns: minmax(0, 1fr); }
 }
 
 .training-filters, .training-search { display: flex; align-items: end; flex-wrap: wrap; gap: .7rem; margin-bottom: 1rem; }
@@ -160,3 +168,9 @@
   .training-shell [id][tabindex] { scroll-margin-top: calc(var(--topbar) + 4.2rem); }
   .training-workgrid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(340px, 1fr); gap: 16px; align-items: start; }
 }
+.training-evidence-table { max-inline-size: 100%; max-block-size: 20rem; overflow: auto; }
+.training-evidence-table table { width: 100%; border-collapse: collapse; font-size: .85rem; overflow-wrap: normal; }
+.training-evidence-table caption { text-align: left; padding: .45rem 0; color: var(--muted); }
+.training-evidence-table :is(th, td) { padding: .35rem .5rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.training-evidence-table :is(th, td):first-child { white-space: nowrap; }
+.training-action-result summary { cursor: pointer; }

@@ -13,10 +13,15 @@ from app.http import ApiError
 from app.knowledge.documents import training_sop_title
 from app.knowledge.indexing import sync_ticket_index
 from app.knowledge.models import SopDocument
+from app.knowledge.search import sop_scope
 from app.models import Ticket
 from app.settings import settings
-from app.simulation.access import OwnedRun, WritableRun, find_run
+from app.simulation.access import OwnedRun, WritableRun, find_run, post_recovery_scenario, visible_runs
 from app.simulation.models import Scenario, ScenarioHost, ScenarioShiftSlot, ScenarioTicketTemplate, SimulationRun, SimulationRunHost
+from app.simulation.post_recovery import (
+    SCENARIO, clone_host_state, for_ticket, is_post_recovery, is_previous_ticket, public_host_state,
+)
+from app.simulation.post_verification import assess
 from app.tickets import (Scope, Severity, TicketCreate, TicketStatus, TicketUpdate, Transition, archive, edit_ticket,
                          insert_ticket, record_event, select_ticket_page, ticket_by_id, transition_ticket, view)
 
@@ -44,7 +49,7 @@ def active_run(db: Database, user_id: UUID, *, lock: bool = False) -> Simulation
     query = select(SimulationRun).where(
         SimulationRun.user_id == user_id, SimulationRun.status == "ACTIVE",
     )
-    return db.scalar(query.with_for_update() if lock else query)
+    return db.scalar(query.with_for_update() if lock else visible_runs(query))
 
 
 def lock_run_selection(db: Database, user_id: UUID) -> None:
@@ -55,6 +60,11 @@ def lock_run_selection(db: Database, user_id: UUID) -> None:
 
 def run_to_pause(db: Database, user_id: UUID, expected_id: UUID | None) -> SimulationRun | None:
     current = active_run(db, user_id, lock=True)
+    if current is not None and settings().post_recovery_only and not is_post_recovery(db.get(Scenario, current.scenario_id)):
+        if expected_id is None:
+            # The hidden run still occupies the user's single active slot.
+            return current
+        current = None
     current_id = current.id if current else None
     if current_id == expected_id:
         return current
@@ -140,7 +150,7 @@ def clone_seed(db: Database, run: SimulationRun, scenario: Scenario) -> None:
     hosts = db.scalars(select(ScenarioHost).where(ScenarioHost.scenario_id == scenario.id))
     db.add_all([
         SimulationRunHost(simulation_run_id=run.id, scenario_id=scenario.id,
-                          scenario_host_id=host.id, state=host.initial_state)
+                          scenario_host_id=host.id, state=clone_host_state(scenario, host))
         for host in hosts
     ])
     db.flush()
@@ -168,7 +178,9 @@ def clone_seed(db: Database, run: SimulationRun, scenario: Scenario) -> None:
 def summary(db: Database, user: CurrentUser) -> dict:
     run = active_run(db, user.id)
     catalog = select(Scenario).where(Scenario.is_published.is_(True))
-    if settings().database_url.database == "polytech_training_corpus":
+    if settings().post_recovery_only:
+        catalog = catalog.where(post_recovery_scenario())
+    elif settings().database_url.database == "polytech_training_corpus":
         catalog = catalog.where(Scenario.scenario_key != "dco-basic")
     scenarios = db.scalars(catalog.order_by(Scenario.scenario_key, Scenario.version.desc()))
     return {
@@ -181,12 +193,17 @@ def summary(db: Database, user: CurrentUser) -> dict:
 
 @router.post("/simulation-runs", status_code=201)
 def start(body: StartRun, key: StartKey, response: Response, db: Database, user: WriteUser) -> dict:
+    post_only = settings().post_recovery_only
+    if post_only and (body.scenario_key, body.scenario_version) != SCENARIO:
+        raise ApiError(404, "SCENARIO_NOT_FOUND", "발행된 시나리오를 찾을 수 없습니다.")
     lock_run_selection(db, user.id)
     previous = db.scalar(select(SimulationRun).where(
         SimulationRun.user_id == user.id, SimulationRun.start_request_key == key,
     ))
     if previous is not None:
         scenario = db.get(Scenario, previous.scenario_id)
+        if post_only and not is_post_recovery(scenario):
+            raise ApiError(404, "SCENARIO_NOT_FOUND", "발행된 시나리오를 찾을 수 없습니다.")
         if (scenario.scenario_key, scenario.version, previous.start_paused_run_id) != (
             body.scenario_key, body.scenario_version, body.pause_active_run_id,
         ):
@@ -245,11 +262,13 @@ def incoming(run: OwnedRun) -> dict:
 
 @router.get("/simulation-runs/{run_id}/hosts")
 def hosts(db: Database, run: OwnedRun) -> dict:
+    post_recovery = is_post_recovery(db.get(Scenario, run.scenario_id))
     rows = db.execute(select(ScenarioHost, SimulationRunHost.state)
                       .join(SimulationRunHost, SimulationRunHost.scenario_host_id == ScenarioHost.id)
                       .where(SimulationRunHost.simulation_run_id == run.id).order_by(ScenarioHost.host_key))
     return {"items": [
-        {"id": host.id, "host_key": host.host_key, "hostname": host.hostname, "aliases": host.aliases, "state": state}
+        {"id": host.id, "host_key": host.host_key, "hostname": host.hostname, "aliases": host.aliases,
+         "state": public_host_state(host, state) if post_recovery else state}
         for host, state in rows
     ]}
 
@@ -278,11 +297,15 @@ def ticket_detail(ticket_id: UUID, db: Database, run: OwnedRun) -> dict:
     ticket = ticket_by_id(db, ticket_id, run_id=run.id)
     template = db.get(ScenarioTicketTemplate, ticket.scenario_ticket_template_id) if ticket.scenario_ticket_template_id else None
     result = training_ticket(ticket)
+    if is_previous_ticket(db, ticket):
+        result["previous_shift_record"] = True
+    if post := for_ticket(db, ticket):
+        result["post_verification"] = assess(db, ticket, post).summary
     if template is None or "sop_refs" not in template.initial_ticket:
         return result
     refs = [UUID(value) for value in template.initial_ticket["sop_refs"]]
     docs = db.scalars(select(SopDocument).where(
-        SopDocument.id.in_(refs), SopDocument.training_approved.is_(True),
+        SopDocument.id.in_(refs), sop_scope(run.id),
     ).order_by(SopDocument.title)).all() if refs else ()
     return {**result, "related_sops": [
         {"id": doc.id, "title": training_sop_title(doc.title), "source_url": f"/api/v1/simulation-runs/{run.id}/sops/{doc.id}"}
@@ -326,6 +349,6 @@ def archive_training_ticket(ticket_id: UUID, expected_version: Annotated[int, Qu
 
 @router.get("/simulation-runs")
 def run_history(db: Database, user: CurrentUser) -> dict:
-    rows = db.scalars(select(SimulationRun).where(SimulationRun.user_id == user.id)
-                     .order_by(SimulationRun.started_at.desc(), SimulationRun.id))
+    query = select(SimulationRun).where(SimulationRun.user_id == user.id)
+    rows = db.scalars(visible_runs(query).order_by(SimulationRun.started_at.desc(), SimulationRun.id))
     return {"items": [run_view(db, run) for run in rows]}
