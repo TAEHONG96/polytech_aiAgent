@@ -9,6 +9,7 @@ from app.handover.models import ShiftInstance, TicketWork
 from app.handover.schemas import Selection
 from app.http import ApiError
 from app.models import Ticket, TicketEvent, User
+from app.simulation.post_evidence import public_event_details
 
 ACTIVE = ("open", "in_progress", "waiting")
 
@@ -99,7 +100,7 @@ def collect_snapshot(
                             .order_by(TicketEvent.ticket_version)):
         events[event.ticket_id].append({
             "id": event.id, "version": event.ticket_version, "type": event.event_type,
-            "actor_id": event.actor_id, "details": event.details, "created_at": event.created_at,
+            "actor_id": event.actor_id, "details": public_event_details(event.details), "created_at": event.created_at,
         })
     for work in db.scalars(select(TicketWork).where(TicketWork.ticket_id.in_(ids)).order_by(TicketWork.id)):
         tasks[work.ticket_id].append(work)

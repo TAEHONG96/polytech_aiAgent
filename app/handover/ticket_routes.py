@@ -13,7 +13,8 @@ from app.handover.snapshot import work_view
 from app.http import ApiError
 from app.knowledge.indexing import sync_ticket_index
 from app.models import Ticket, TicketEvent, User
-from app.tickets import apply_changes, ensure_editable, record_event, ticket_by_id
+from app.simulation.post_evidence import public_event_details
+from app.tickets import apply_changes, ensure_editable, ensure_previous_training_record_readonly, record_event, ticket_by_id
 
 router = APIRouter(prefix="/tickets", tags=["ticket operations"])
 OPS_FIELDS = ("shift_instance_id", "owner_id", "warnings", "approval_required")
@@ -32,7 +33,7 @@ def operations(db: Database, ticket: Ticket) -> dict:
     return {**{field: getattr(ticket, field) for field in OPS_FIELDS}, "version": ticket.version,
             "work": [work_view(task) for task in work],
             "history": [{"id": event.id, "version": event.ticket_version, "type": event.event_type,
-                         "actor_id": event.actor_id, "details": event.details, "created_at": event.created_at}
+                         "actor_id": event.actor_id, "details": public_event_details(event.details), "created_at": event.created_at}
                         for event in history]}
 
 
@@ -49,6 +50,7 @@ def update_operations(ticket_id: UUID, body: TicketOperations, db: Database, use
 def edit_operations(db: Database, user: User, ticket_id: UUID, body: TicketOperations, run_id: UUID | None = None) -> dict:
     ticket = ticket_by_id(db, ticket_id, lock=True, run_id=run_id)
     ensure_editable(ticket, body.expected_version)
+    ensure_previous_training_record_readonly(db, ticket)
     if run_id is not None:
         if body.shift_instance_id is not None or body.owner_id not in (None, user.id):
             raise ApiError(404, "ASSIGNMENT_NOT_FOUND", "실습 범위의 담당 또는 회차를 찾을 수 없습니다.")
@@ -66,6 +68,7 @@ def save_work(db: Database, user: User, ticket_id: UUID, body: WorkInput, work_i
               run_id: UUID | None = None) -> dict:
     ticket = ticket_by_id(db, ticket_id, lock=True, run_id=run_id)
     ensure_editable(ticket, body.expected_version)
+    ensure_previous_training_record_readonly(db, ticket)
     if run_id is None:
         require_owner(db, body.owner_id)
     elif body.owner_id not in (None, user.id):

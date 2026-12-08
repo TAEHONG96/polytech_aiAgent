@@ -145,6 +145,8 @@ Phase 1 시작 요청의 `Idempotency-Key`는 필수이며 공백 없이 1~128�
 
 - ACTIVE 실행이 있으면 `status=ACTIVE`와 소유 실행 ID를 반환한다. 현재 ACTIVE가 없으면 `NOT_STARTED`를 반환한다. 시나리오 목록은 현재 실행 상태와 관계없이 제공된다. `GET /simulation-runs`는 `PAUSED`와 `COMPLETED` 기록도 포함한다.
 
+- VM 배포에서는 발행된 demo-post-recovery v1.0과 그 회차만 반환한다. 다른 시나리오의 시작과 직접 회차 접근은 404를 반환한다. 기존에 진행 중이던 비공개 회차는 새 POST 회차가 시작될 때 일시정지된다.
+
 ### 4.3 실행 시작
 
 `POST /api/v1/simulation-runs` + `Idempotency-Key: <client-generated-key>`
@@ -362,6 +364,9 @@ BMC v1.1의 두 인수 티켓은 서비스 응답, BMC 접속, 관리망 비교 
 - 규칙 상태는 `PENDING | PROCESSING | READY | FAILED`다. 설명은 `NOT_STARTED`에서 시작하고 규칙 결과가 저장된 후 `PENDING | PROCESSING | READY | FAILED`를 표시한다. 조회는 두 상태를 함께 반환한다. 규칙이 `READY`가 되기 전에는 규칙 결과를 `null`로 반환하고, 설명이 `READY`가 되기 전에는 `feedback`을 `null`로 반환한다. 설명 실패 중에도 준비된 규칙 결과와 근거는 반환한다.
 - `INITIAL`·`CARRYOVER`는 무조치·인계 누락·보관 시에도 상세 평가 대상이다. 무조치는 `NOT_ATTEMPTED`로 표시한다. 사용자 생성 티켓은 작업·인계 기록을 보존하며 상세 평가 목록·집계에서 제외한다. 해당 사용자 생성 티켓의 상세 평가 조회는 `404 TICKET_EVALUATION_NOT_FOUND`다. 과거 사고는 참조 자료이며 평가 ID·대상 집계에 포함하지 않는다.
 - `evaluated_ticket_counts`는 규칙 계산 진행과 관계없이 확정 시 고정한 필수 평가 대상을 집계한다. `resolved` 집계는 `resolved`·`closed`, `unresolved` 집계는 `open`·`in_progress`·`waiting`이다. 초기·이월 티켓 상세는 규칙 처리 전에도 두 상태와 결과 `null`을 반환할 수 있어야 한다. 판정은 `PASS`, `NOT_MET`, `NOT_OBSERVED`, `NOT_APPLICABLE`을 사용한다. 근거 링크는 소유·공개 범위를 재검증한다.
+- 비공개 `demo-post-recovery` v1.0의 요약에는 `rule_version: "post-recovery-1.0"`과 `post_ticket_counts`가 추가된다. 전체 해결·종료, 학습자의 직접 해결, 이전 근무조 완료, 미해결 인계 완료·보완, 기술 근거 미확인 해결을 각각 집계한다. 목록과 상세의 `outcome`은 규칙 평가 전의 대기 상태를 포함한다.
+- POST 상세의 규칙은 `details`를 제공한다. 세부 항목의 `required`는 상위 판정의 집계 적용 여부를 나타낸다. 조치 영역의 `attempts`에는 차단 이벤트와 사유, 확인된 수정 조치 ID가 들어간다. `learning_support`는 확정 시 보존된 제안·요청 건수와 보존 범위를 제공한다. 자료 승인 철회 시 관련 링크를 숨기고 확정 판정은 유지한다. 이 규칙 버전의 AI 설명 상태는 `NOT_STARTED`로 유지된다.
+- POST의 Resolve 기록은 공개 타임라인과 인계 증거에 기술 정상화 요약, 관측·작업 이벤트 참조를 제공한다. 내부 부팅 컨텍스트와 구성·작업 revision, 전원 순번은 서버 감사 기록에 보관한다.
 - 요약에 `evaluation_id`, `last_event_sequence`, `warnings`, 준비된 `rule_summary`(판정별 개수)를 제공한다. `GET .../evaluation/tickets`는 제목·출처·시도 및 최종 티켓 상태·처리 상태를 담은 `items`를 반환한다. 상세에는 확정 시 고정한 `timeline`(행동 ID, 순번, 서버 시각, 유형, 세부 정보) 및 티켓별 `warnings`, `evidence`(ID, 유형, 권한 검사 경로)가 포함된다. 자료 승인이 취소되면 해당 자료의 근거와 종속 설명은 조회에서 숨긴다. 확정본·규칙 원본은 보존한다.
 - 설명만 `FAILED`인 평가를 재시도하는 작업은 내부 Worker CLI `python -m app.simulation.evaluation_worker --retry-explanation <evaluation_id>`에서 수행한다.
 

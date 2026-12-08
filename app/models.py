@@ -127,9 +127,9 @@ class TicketEvent(Base):
         CheckConstraint("(simulation_run_id IS NULL) = (event_sequence IS NULL)", name="ck_training_event_scope"),
         CheckConstraint(
             "(action_request_key IS NULL AND action_request_digest IS NULL "
-            "AND event_type NOT IN ('virtual_action_performed', 'training_note')) OR "
+            "AND event_type NOT IN ('virtual_action_performed', 'training_note', 'action_rejected')) OR "
             "(action_request_key IS NOT NULL AND action_request_digest IS NOT NULL AND simulation_run_id IS NOT NULL "
-            "AND event_type IN ('virtual_action_performed', 'training_note'))",
+            "AND event_type IN ('virtual_action_performed', 'training_note', 'action_rejected'))",
             name="ck_training_action_request",
         ),
     )

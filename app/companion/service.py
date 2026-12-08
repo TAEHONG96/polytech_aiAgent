@@ -16,7 +16,8 @@ from app.agent.skills import compose_system, select_skill
 from app.agent.tools import Toolbox
 from app.companion.actions import INVALID_TEXT, SECTIONS, create_proposal, plan_request
 from app.companion.intents import chat_skill, SIMILAR, Intent, classify, needs_sop
-from app.companion.schemas import ChatDraft, PageContext
+from app.companion.post_support import RESTRICTED, direct_answer
+from app.companion.schemas import ActionDraft, ChatDraft, PageContext
 from app.companion.ticket_status import explain_current_status, explain_status, status_question
 from app.db import engine
 from app.handover.models import TicketWork
@@ -26,6 +27,8 @@ from app.models import User
 from app.settings import settings
 from app.simulation.access import find_run
 from app.simulation.models import SimulationRunHost
+from app.simulation.post_evidence import POST
+from app.simulation.post_support import collect, post_run
 from app.tickets import ticket_by_id
 
 CHAT_TTL = timedelta(hours=8)
@@ -72,12 +75,20 @@ def scoped_context(db: Session, user_id: UUID, context: PageContext, *, details:
     ticket = ticket_by_id(db, context.ticket_id, run_id=run.id) if context.ticket_id else None
     info = {**context.model_dump(mode="json"), "label": PAGE_LABELS[context.page_id]}
     facts = []
+    restricted = post_run(db, run)
+    if restricted:
+        facts.append({"post_recovery": True})
     if run:
         facts.append({"practice_status": run.status})
     if ticket:
         info["label"] = f"{ticket.display_number} · {clean_text(ticket.title, 160)}"
         if details:
             host = db.get(SimulationRunHost, (run.id, ticket.scenario_host_id)) if ticket.scenario_host_id else None
+            snapshot = collect(db, ticket, user_id) if restricted else None
+            if restricted:
+                observed_error = snapshot.current_observations().get(POST, {}).get("error_code") if snapshot else None
+            else:
+                observed_error = host.state.get("error_code") if host else None
             tasks = db.scalars(select(TicketWork).where(TicketWork.ticket_id == ticket.id).order_by(
                 (TicketWork.status == "done"), TicketWork.due_at.asc().nulls_last(), TicketWork.id,
             ).limit(5))
@@ -88,7 +99,7 @@ def scoped_context(db: Session, user_id: UUID, context: PageContext, *, details:
                 "work_items": [{"title": clean_text(task.title, 160), "status": task.status,
                                 "note": clean_text(task.note or "", 200)} for task in tasks],
                 "equipment_kind": host.state.get("asset_kind") if host else None,
-                "observed_error": clean_text(str(host.state.get("error_code") or ""), 100) if host else None,
+                "observed_error": clean_text(str(observed_error or ""), 100) if host else None,
             }})
     source = None
     if context.sop_id:
@@ -184,13 +195,21 @@ def answer_without_model(work) -> dict | None:
         "explain_section": SECTIONS.get(plan.get("section_id")) if plan else None,
     }.get(plan["type"] if plan else "")
     question = status_question(work.message, context)
-    if not direct and (question is None or plan):
-        return None
-
     with Session(engine()) as db:
         check_chat_requester(db, work.requested_by)
-        info, _, _ = scoped_context(db, work.requested_by, context)
-        if direct:
+        info, facts, _ = scoped_context(db, work.requested_by, context)
+        restricted = {"post_recovery": True} in facts
+        scoped_lookup = context.run_id is not None and classify(work.message) == Intent.SOP_LOOKUP
+        if restricted and (RESTRICTED.search(work.message) or not (
+            direct or scoped_lookup or plan and work.companion.get("action_view_id")
+        )):
+            ticket = ticket_by_id(db, context.ticket_id, run_id=context.run_id) if context.ticket_id else None
+            answer = direct_answer(work.message, collect(db, ticket, work.requested_by) if ticket else None,
+                                   handover=context.section == "outgoing")
+            source = None
+        elif not direct and (question is None or plan):
+            return None
+        elif direct:
             answer, source = direct, None
         elif question[0] == "history":
             answer, source = explain_current_status(db, context, work.message)
@@ -211,8 +230,9 @@ async def answer_chat(work, model, usage, *, seconds, now) -> dict:
     with Session(engine()) as db:
         check_chat_requester(db, work.requested_by)
         info, facts, page_sop = scoped_context(db, work.requested_by, context, details=intent != Intent.GENERAL_QUESTION)
-        history = verified_history(db, work, context, now)
-        if run_id := work.companion.get("linked_tutor_hint"):
+        restricted = {"post_recovery": True} in facts
+        history = [] if restricted else verified_history(db, work, context, now)
+        if (run_id := work.companion.get("linked_tutor_hint")) and not restricted:
             hint = db.get(AgentRun, UUID(run_id))
             if (hint and hint.requested_by == work.requested_by and hint.ticket_id == context.ticket_id and hint.result):
                 try:
@@ -265,6 +285,24 @@ async def answer_chat(work, model, usage, *, seconds, now) -> dict:
                     sources.append(item)
         usage.embedding_requests += toolbox.embedding_requests
         search_mode = "keyword" if toolbox.used_keyword_search else "semantic"
+
+    if restricted:
+        draft = None
+        if plan and plan["type"] == "open_sop" and sources:
+            draft = ActionDraft(type="open_sop", sop_key=sources[0].key)
+        elif plan and plan["type"] in {"navigate_to_page", "focus_input", "highlight_element"}:
+            draft = ActionDraft.model_validate(plan)
+        proposal = create_proposal(draft, plan, sources, context, work.companion.get("action_view_id"), now)
+        if proposal:
+            answer = "아래 제안을 확인해 주세요."
+        elif sources:
+            answer = "관련 승인 SOP를 찾았어요. 문서의 적용 조건과 현재 관측을 비교해 보세요."
+        else:
+            answer = "현재 승인 SOP를 찾지 못했어요. 관측한 증상이나 장비 프로파일로 검색해 보세요."
+        return {"answer": answer, "action_proposal": proposal, "search_mode": search_mode, "retrieval": search_state,
+                "intent": intent, "context_info": info,
+                "sources": [item.model_dump(mode="json", exclude={"content"}) for item in sources],
+                "validation_sources": [item.model_dump(mode="json", include={"kind", "source_id", "source_url"}) for item in sources]}
 
     payload = {"purpose": "companion_chat", "intent": intent, "message": clean_text(work.message, 2000), "current_context": info,
                "verified": facts if intent != Intent.GENERAL_QUESTION else [],

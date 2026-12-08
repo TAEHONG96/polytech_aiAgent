@@ -5,7 +5,7 @@ import type { Session } from '../api'
 import { requestContext } from './companion-context'
 import type { CompanionPageContext, useCompanionContextStore } from './companion-context'
 import type { CompanionView, createCompanionController } from './companion-controller'
-import { adaptiveHintPriority, hintScope } from './companion-hints'
+import { adaptiveHintPriority, hintScope, stopPostHints } from './companion-hints'
 import type { TutorFeedback, TutorHintResult } from './companion-hints'
 
 const endpoint = '/companion/tutor'
@@ -94,7 +94,7 @@ function canOffer(view: CompanionView, busy: boolean, context?: CompanionPageCon
   return !document.hidden && view.tutorEnabled && !view.hidden && !view.paused && !view.chatOpen && !view.activeHint
     && !view.interaction && !view.preview && !busy && context?.pageId === 'ticket' && context.runId && context.ticketId
     && context.pathname === window.location.pathname && context.resources.run?.phase === 'ready'
-    && context.resources.ticket?.phase === 'ready' && context.resources.search?.phase !== 'loading'
+    && context.resources.ticket?.phase === 'ready' && !stopPostHints(context) && context.resources.search?.phase !== 'loading'
     && context.resources.analysis?.phase !== 'loading' && !context.resources.work?.editing
 }
 
@@ -140,9 +140,11 @@ export function useAdaptiveTutor({ store, session, view, busy, controller }: {
       state.at = now
       if (!allowed || pending.current || !current.runId || !current.ticketId) return
       const events = collector.recent(current.runId, current.ticketId)
-      if (events.filter(event => event.kind === 'SOP_SEARCH_COMPLETED').length < 2
+      const postTicket = Boolean(current.resources.ticket?.postVerification)
+      if (!postTicket && events.filter(event => event.kind === 'SOP_SEARCH_COMPLETED').length < 2
           && !events.some(event => event.kind.startsWith('ANALYSIS_'))) return
       const key = [latest.current.view.tutorFrequency, state.active >= idleThreshold,
+        postTicket ? current.resources.ticket?.version : undefined,
         ...events.map(event => `${event.kind}:${event.id}`)].join('|')
       if (key === state.key && now < state.next) return
       state.key = key

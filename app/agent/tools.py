@@ -16,6 +16,8 @@ from app.knowledge.models import SourceType
 from app.knowledge.search import calibrated_min_score, search_index
 from app.models import Ticket, TicketEvent
 from app.simulation.access import worker_scope
+from app.simulation.models import SimulationRun
+from app.simulation.post_support import collect, components, observed_history, post_run
 
 
 class SearchArgs(StrictInput):
@@ -101,7 +103,10 @@ class Toolbox:
         with Session(engine()) as db:
             db.execute(text("SET LOCAL statement_timeout = '4s'"))
             worker_scope(db, self.user_id, self.run_id)
+            restricted = post_run(db, db.get(SimulationRun, self.run_id)) if self.run_id else False
             if isinstance(args, OpenArgs):
+                if restricted:
+                    raise PermissionError("POST analysis is scoped to the selected ticket")
                 filters = args.filters
                 stmt = select(Ticket).where(
                     Ticket.simulation_run_id == self.run_id, Ticket.archived_at.is_(None),
@@ -121,8 +126,20 @@ class Toolbox:
             ticket = db.scalar(select(Ticket).where(Ticket.id == args.ticket_id, Ticket.simulation_run_id == self.run_id))
             if ticket is None:
                 raise LookupError("Ticket missing")
+            snapshot = collect(db, ticket, self.user_id) if restricted else None
             if name == "get_ticket_details":
-                return [self._ticket_source("TICKET_DETAILS", ticket, self._ticket_text(ticket))]
+                content = self._ticket_text(ticket)
+                if snapshot:
+                    content = snapshot.verification_text() + "\n" + content
+                return [self._ticket_source("TICKET_DETAILS", ticket, content)]
+            if snapshot:
+                events = snapshot.evidence_events()
+                events.sort(key=lambda event: (
+                    event.event_type == "virtual_action_performed" and bool(components(event)),
+                    event.event_type == "virtual_action_performed" and snapshot.is_current(event.details["result"]),
+                ), reverse=True)
+                return [self._ticket_source("TICKET_HISTORY", ticket, snapshot.describe(event), event.ticket_version)
+                        for event in events[:7]]
 
             events = db.scalars(
                 select(TicketEvent).where(TicketEvent.ticket_id == ticket.id)
@@ -161,6 +178,9 @@ class Toolbox:
         if event.event_type == "virtual_action_performed":
             result = details["result"]
             parts.append(f"수행된 가상 조치: {details['action_code']} · {result['message']}")
+            if boot := result.get("boot_session_id"):
+                freshness = "현재 부팅" if result.get("freshness") == "CURRENT" else "이전 부팅"
+                parts.append(f"조회 당시 {freshness}: {boot} · {result['evidence_id']}")
             for observation in result.get("observations", ()):
                 unit = observation.get("unit", "")
                 value = observation["value"]
@@ -186,6 +206,17 @@ class Toolbox:
     async def _search(self, name: str, args: SearchArgs) -> tuple[list[Evidence], str]:
         with Session(engine()) as db:
             worker_scope(db, self.user_id, self.run_id)
+            restricted = post_run(db, db.get(SimulationRun, self.run_id)) if self.run_id else False
+            if restricted and name == "search_similar_tickets":
+                target = db.scalar(select(Ticket).where(Ticket.id == self.ticket_id, Ticket.simulation_run_id == self.run_id))
+                if target is None:
+                    raise PermissionError("Invalid POST analysis scope")
+                prefix = f"/api/v1/simulation-runs/{self.run_id}/tickets/{target.id}/incident-sources"
+                return [self._add_source(
+                    kind="HISTORICAL_INCIDENT", source_id=incident.id, title=clean_text(incident.title, 160),
+                    content=clean_text("열람한 동일 호스트 과거 이력 · " + incident.resolution, 900),
+                    source_url=f"{prefix}/{incident.id}",
+                ) for incident in observed_history(db, target, self.user_id)[:args.limit]], "recorded"
         provider = self.provider or get_embedder()
         self.provider = provider
         query = clean_text(args.query, 300).strip()
@@ -227,7 +258,9 @@ class Toolbox:
             sources.append(self._add_source(
                 kind={SourceType.SOP: "SOP", SourceType.TICKET: "SIMILAR_TICKET",
                       SourceType.INCIDENT: "HISTORICAL_INCIDENT"}[result.source_type],
-                source_id=result.source_id, title=clean_text(result.title, 160), content=clean_text(result.content, 900),
+                source_id=result.source_id, title=clean_text(result.title, 160),
+                content=clean_text(("승인 SOP의 일반 기준 · " if restricted and result.source_type == SourceType.SOP else "")
+                                   + result.content, 900),
                 source_url=result.source_url, score=result.score, chunk_index=result.chunk_index,
                 page_number=result.page_number, section=clean_text(result.section, 200) if result.section else None,
                 ticket_version=result.ticket_version,

@@ -18,7 +18,7 @@ from app.knowledge.documents import MAX_UPLOAD_BYTES, original_path, register_so
 from app.knowledge.embedding import MAX_QUERY_LENGTH, EmbeddingFailure, embedding_profile
 from app.knowledge.indexing import enqueue_sop, sync_ticket_index, ticket_is_indexable
 from app.knowledge.models import IndexJob, IndexStatus, SopDocument, SourceType
-from app.knowledge.search import SearchResult, calibrated_min_score, search_index, worker_query_vector
+from app.knowledge.search import SearchResult, calibrated_min_score, search_index, sop_scope, worker_query_vector
 from app.models import Ticket
 
 router = APIRouter(tags=["knowledge"])
@@ -80,12 +80,12 @@ def _summary(document: SopDocument, job: IndexJob, run_id: UUID | None = None) -
     )
 
 
-def _document(db: Session, sop_id: UUID, *, lock: bool = False, approved: bool = False) -> tuple[SopDocument, IndexJob]:
-    statement = select(SopDocument, IndexJob).join(IndexJob, IndexJob.sop_id == SopDocument.id).where(SopDocument.id == sop_id)
+def _document(db: Session, sop_id: UUID, *, lock: bool = False, run_id: UUID | None = None) -> tuple[SopDocument, IndexJob]:
+    statement = select(SopDocument, IndexJob).join(IndexJob, IndexJob.sop_id == SopDocument.id).where(
+        SopDocument.id == sop_id, sop_scope(run_id),
+    )
     if lock:
         statement = statement.with_for_update(of=SopDocument)
-    if approved:
-        statement = statement.where(SopDocument.training_approved.is_(True))
     result = db.execute(statement).one_or_none()
     if result is None:
         raise ApiError(404, "SOP_NOT_FOUND", "SOP 문서를 찾을 수 없습니다.")
@@ -138,12 +138,11 @@ def list_sops(
 
 
 def sop_page(db: Session, limit: int, cursor: UUID | None, run_id: UUID | None = None) -> SopPage:
-    statement = select(SopDocument, IndexJob).join(IndexJob, IndexJob.sop_id == SopDocument.id)
-    if run_id is not None:
-        statement = statement.where(SopDocument.training_approved.is_(True))
+    scope = sop_scope(run_id)
+    statement = select(SopDocument, IndexJob).join(IndexJob, IndexJob.sop_id == SopDocument.id).where(scope)
     if cursor is not None:
-        after = db.get(SopDocument, cursor)
-        if after is None or (run_id is not None and not after.training_approved):
+        after = db.scalar(select(SopDocument).where(SopDocument.id == cursor, scope))
+        if after is None:
             raise ApiError(422, "INVALID_CURSOR", "문서 목록을 첫 페이지부터 조회하세요.")
         statement = statement.where(tuple_(SopDocument.created_at, SopDocument.id) < (after.created_at, after.id))
     rows = db.execute(statement.order_by(SopDocument.created_at.desc(), SopDocument.id.desc()).limit(limit + 1)).all()
@@ -159,7 +158,7 @@ def read_sop(sop_id: UUID, db: Database, user: CurrentUser) -> SopDetail:
 
 
 def sop_detail(db: Session, sop_id: UUID, run_id: UUID | None = None) -> SopDetail:
-    document, job = _document(db, sop_id, approved=run_id is not None)
+    document, job = _document(db, sop_id, run_id=run_id)
     extracted = document.extracted_text
     if run_id and extracted:
         extracted = training_sop_text(extracted)
@@ -171,8 +170,8 @@ def download_sop(sop_id: UUID, db: Database, user: CurrentUser) -> StreamingResp
     return sop_original(db, sop_id)
 
 
-def sop_original(db: Session, sop_id: UUID, *, approved: bool = False) -> StreamingResponse:
-    document, _ = _document(db, sop_id, approved=approved)
+def sop_original(db: Session, sop_id: UUID, *, run_id: UUID | None = None) -> StreamingResponse:
+    document, _ = _document(db, sop_id, run_id=run_id)
     try:
         stream = original_path(document.id).open("rb")
     except FileNotFoundError as exc:

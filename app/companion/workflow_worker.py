@@ -14,6 +14,7 @@ from app.agent.queue import owned_run, utcnow
 from app.agent.schemas import Evidence, ShortText, StrictInput, clean_text
 from app.agent.skills import compose_system, select_skill
 from app.agent.tools import Toolbox
+from app.companion.post_support import coaching, situation
 from app.companion.schemas import ChatDraft, PageContext
 from app.companion.service import POLICY, check_chat_requester, scoped_context, scoped_result
 from app.companion.workflows import (
@@ -23,6 +24,8 @@ from app.companion.workflows import (
 from app.db import engine
 from app.http import ApiError
 from app.knowledge.routes import sop_detail
+from app.simulation.post_support import collect
+from app.tickets import ticket_by_id
 
 logger = logging.getLogger("uvicorn.error.companion.workflow")
 
@@ -119,7 +122,8 @@ async def run_workflow(work, model, usage):
 
     try:
         initial = PageContext.model_validate(work.companion["page_context"])
-        info, _ = authorized_context(work, initial, result)
+        info, initial_facts = authorized_context(work, initial, result)
+        restricted = {"post_recovery": True} in initial_facts
         result["context_info"] = info
         if not flow["steps"]:
             flow["plan_attempts"] += 1
@@ -130,7 +134,8 @@ async def run_workflow(work, model, usage):
             schema["properties"]["steps"].update(
                 minItems=len(allowed), maxItems=len(allowed), items={"type": "string", "enum": allowed},
             )
-            plan = await generate(work, result, model, usage, {"purpose": "workflow_plan", "goal": work.message,
+            plan = WorkflowPlan(steps=allowed) if restricted else await generate(
+                work, result, model, usage, {"purpose": "workflow_plan", "goal": work.message,
                 "page_context": flow["context"], "allowed_steps": allowed,
                 "goal_requirements": flow.get("goal_requirements", [])}, WorkflowPlan,
                 "사용자 목표와 현재 화면에 맞춰 서버가 선택한 직렬 실행 절차를 반환하세요. "
@@ -158,7 +163,7 @@ async def run_workflow(work, model, usage):
             if step["type"] in UI_STEPS:
                 result["action_proposal"] = propose_step(flow, context, now)
                 break
-            output = await run_read_step(work, context, result, model, usage, facts, step["type"])
+            output = await run_read_step(work, context, result, model, usage, facts, step["type"], restricted=restricted)
             finished = utcnow()
             step_state(flow, "COMPLETED", finished, result=output)
             logger.info("companion_workflow id=%s step=%s status=completed elapsed_ms=%d model_calls=%d embedding_calls=%d",
@@ -183,7 +188,7 @@ async def run_workflow(work, model, usage):
     return result
 
 
-async def run_read_step(work, context, result, model, usage, facts, name):
+async def run_read_step(work, context, result, model, usage, facts, name, *, restricted=False):
     flow = result["workflow"]
     data = flow["data"]
     if name == "read_ticket":
@@ -195,7 +200,9 @@ async def run_read_step(work, context, result, model, usage, facts, name):
     elif name == "search_sop":
         skill = select_skill(usage, "sop-retrieval", "workflow_search_sop")
         ticket = data["ticket"]
-        query = clean_text(" ".join(filter(None, (ticket["title"], ticket["observed_error"], data.get("clue"), work.message[:90]))), 300)
+        terms = (ticket["title"], ticket["observed_error"], data.get("clue"),
+                 "POST DIMM 부팅 진단" if restricted else work.message[:90])
+        query = clean_text(" ".join(filter(None, terms)), 300)
         toolbox = Toolbox(work.requested_by, context.ticket_id, run_id=context.run_id)
         flow["embedding_calls"] += 1
         usage.embedding_requests = flow["embedding_calls"]
@@ -222,8 +229,29 @@ async def run_read_step(work, context, result, model, usage, facts, name):
         authorized_context(work, context, result)
         return {"source_ids": [source["source_id"] for source in data["evidence"]]}
     elif name == "compare_sops":
+        if restricted:
+            data["sop_comparison"] = {
+                "recommended_sop_id": None,
+                "reason": "현재 관측과 문서의 적용 조건을 비교해 열람할 승인 SOP를 선택하세요.",
+                "candidates": [{
+                    "sop_id": row["source_id"], "title": row["title"],
+                    "reason": "현재 티켓의 공개 검색 단서로 찾은 승인 문서입니다.",
+                    "match": "검색 결과의 문서 제목과 적용 조건을 확인하세요.",
+                    "scope": "이 실습 프로파일에 승인된 일반 절차입니다.",
+                    "limitation": "문서의 예시와 판단 기준만으로 현재 장비의 원인을 확정할 수 없습니다.",
+                } for row in data["evidence"]],
+            }
+            return {"explained": True, "source_ids": [row["source_id"] for row in data["evidence"]]}
         return await compare_sops(work, context, result, model, usage)
     elif name == "analyze":
+        if restricted:
+            with Session(engine()) as db:
+                ticket = ticket_by_id(db, context.ticket_id, run_id=context.run_id)
+                snapshot = collect(db, ticket, work.requested_by)
+            data["summary"] = coaching(situation(snapshot), 2, snapshot)
+            if not any(step["type"] == "report" for step in flow["steps"]):
+                result["answer"] = data["summary"]
+            return {"analyzed": True}
         skill = select_skill(usage, "ticket-analysis", "workflow_analyze")
         output = await generate(work, result, model, usage, {"purpose": "workflow_summary", "message": work.message,
             "current_context": flow["context"], "verified": data["ticket"], "evidence": data["evidence"]}, ChatDraft,
@@ -245,6 +273,12 @@ async def run_read_step(work, context, result, model, usage, facts, name):
         result["answer"] = data["explanation"]
         return {"explained": True}
     elif name == "explain_handover":
+        if restricted:
+            if (context.page_id, context.section) != ("workspace", "outgoing"):
+                raise AnalysisFailure("WORKFLOW_TARGET_INVALID", "현재 실습의 발신 인계 화면을 확인할 수 없습니다.")
+            data["handover_guide"] = result["answer"] = coaching("handover", 3, None)
+            return {"explained": True, "revision": next(fact["handover_revision"] for fact in facts if "handover_revision" in fact),
+                    "section": context.section}
         return await explain_handover(work, context, result, model, usage, facts)
     else:
         raise AnalysisFailure("WORKFLOW_UNKNOWN_STEP", "지원되는 단계로 작업을 다시 요청해 주세요.")

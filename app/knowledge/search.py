@@ -16,7 +16,7 @@ from app.knowledge.embedding import GEMINI_SEARCH_PROFILE, EmbeddingFailure, che
 from app.knowledge.indexing import RESOLVED_STATUSES
 from app.knowledge.models import IndexJob, IndexStatus, KnowledgeChunk, SopDocument, SourceType
 from app.models import Ticket
-from app.simulation.models import ScenarioIncident, ScenarioTicketTemplate
+from app.simulation.models import Scenario, ScenarioIncident, ScenarioTicketTemplate, SimulationRun
 
 
 _worker_client_lock = Lock()
@@ -95,13 +95,31 @@ def keyword_distance(terms: list[str], title, content):
     return 1.0 - rank / len(terms)
 
 
+def sop_scope(run_id: UUID | None):
+    unscoped = SopDocument.training_scenario_id.is_(None)
+    if run_id is None:
+        return unscoped
+    scenario_id = select(SimulationRun.scenario_id).where(SimulationRun.id == run_id).scalar_subquery()
+    allows_shared = select(Scenario.id).where(
+        Scenario.id == scenario_id,
+        Scenario.config["scenario_sops_only"].astext.is_distinct_from("true"),
+    ).exists()
+    return SopDocument.training_approved.is_(True) & or_(
+        SopDocument.training_scenario_id == scenario_id, unscoped & allows_shared,
+    )
+
+
 def incident_scope(ticket: Ticket):
     same_incident = select(ScenarioTicketTemplate.id).where(
         ScenarioTicketTemplate.id == ticket.scenario_ticket_template_id,
         ScenarioTicketTemplate.initial_ticket["incident_key"].astext == ScenarioIncident.incident_key,
     ).exists()
+    same_host_only = select(Scenario.id).where(
+        Scenario.id == ticket.scenario_id, Scenario.config["same_host_history_only"].astext == "true",
+    ).exists()
     return (ScenarioIncident.scenario_id == ticket.scenario_id, ScenarioIncident.approved.is_(True),
-            ScenarioIncident.occurred_at < ticket.detected_at, ~same_incident)
+            ScenarioIncident.occurred_at < ticket.detected_at, ~same_incident,
+            or_(~same_host_only, ScenarioIncident.scenario_host_id == ticket.scenario_host_id))
 
 
 def search_index(
@@ -112,9 +130,7 @@ def search_index(
 ) -> list[SearchResult]:
     if target is not None and (run_id is None or target.simulation_run_id != run_id):
         raise ValueError("Search target must belong to the scoped run")
-    approved_sop = SopDocument.id.is_not(None)
-    if run_id is not None:
-        approved_sop = approved_sop & SopDocument.training_approved.is_(True)
+    approved_sop = SopDocument.id.is_not(None) & sop_scope(run_id)
     ticket_scope = Ticket.simulation_run_id == run_id
     if exclude_ticket_id is not None:
         ticket_scope = ticket_scope & (Ticket.id != exclude_ticket_id)

@@ -17,6 +17,7 @@ class Settings:
     secure_cookie: bool
     training_registration: bool = False
     corpus_training: bool = False
+    post_recovery_only: bool = False
 
 
 @lru_cache
@@ -40,9 +41,14 @@ def settings() -> Settings:
 
     database_name = os.environ.get("APP_DB_NAME", "polytech")
     loopback = parsed.hostname in {"127.0.0.1", "localhost", "::1"}
-    corpus_training = environment == "simulation" and database_name == "polytech_training_corpus"
+    simulation = environment == "simulation"
+    post_recovery_only = os.environ.get("APP_POST_RECOVERY_ONLY") == "1"
+    corpus_training = post_recovery_only or (
+        simulation and database_name in {"polytech_training_corpus", "polytech_post_recovery_qa"}
+    )
     public_corpus_registration = (
-        corpus_training and parsed.scheme == "https" and os.environ.get("APP_PUBLIC_TRAINING_REGISTRATION") == "1"
+        simulation and database_name == "polytech_training_corpus" and parsed.scheme == "https"
+        and os.environ.get("APP_PUBLIC_TRAINING_REGISTRATION") == "1"
     )
     return Settings(
         database_url=URL.create(
@@ -57,6 +63,7 @@ def settings() -> Settings:
         csrf_secret=csrf_secret,
         secure_cookie=parsed.scheme == "https",
         corpus_training=corpus_training,
+        post_recovery_only=post_recovery_only,
         training_registration=(
             not production
             and os.environ.get("APP_TRAINING_REGISTRATION") == "1"
