@@ -158,7 +158,7 @@ export function TrainingHandover({ base, session, status }: { base: string; sess
   }
 
   async function save(extra: object) {
-    if (!draft) return
+    if (!draft || busy) return
     setBusy(true)
     setError(undefined)
     setNotice('')
@@ -184,7 +184,7 @@ export function TrainingHandover({ base, session, status }: { base: string; sess
 
   async function finalize(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!draft || dirty) return
+    if (!draft || dirty || busy) return
     if (receipt.current?.revision !== draft.revision) receipt.current = { revision: draft.revision, key: crypto.randomUUID() }
     setBusy(true)
     setError(undefined)

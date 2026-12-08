@@ -4,7 +4,7 @@ import type { Session, SimulationStatus } from './api'
 import { TrainingWorkspace } from './training-workspace'
 import { TrainingSource, isTrainingSource } from './training-source'
 import { TrainingSopList } from './training-sops'
-import { Badge, Feedback } from './ui'
+import { Badge, ErrorNotice, Feedback } from './ui'
 
 interface Run {
   id: string
@@ -69,6 +69,7 @@ function TrainingHome({ session }: { session: Session }) {
   }
 
   async function switchTo(path: string, body: string, key?: string) {
+    if (pending) return
     setError('')
     setPending(true)
     try {
@@ -82,6 +83,9 @@ function TrainingHome({ session }: { session: Session }) {
     }
   }
 
+  const recommended = summary?.available_scenarios.find(item => item.scenario_key === 'synthetic-ops-memory')
+    ?? summary?.available_scenarios[0]
+
   return (
     <section aria-labelledby="training-home" data-companion-destination={summary ? 'practice-home' : undefined}>
       <div className="training-hero">
@@ -89,11 +93,22 @@ function TrainingHome({ session }: { session: Session }) {
           <p>장애를 조사하고 가상 조치를 기록한 뒤 다음 근무조에 인계하세요.</p></div>
         {summary?.active_run_id && <a className="button" href={`/simulation-runs/${summary.active_run_id}`}>진행 중인 실습 계속하기</a>}
       </div>
-      {error && <div className="notice" role="alert">{error} {!summary && <button type="button" className="secondary" onClick={() => {
+      <ErrorNotice message={error} onRetry={!summary ? () => {
         setError(''); setRevision(value => value + 1)
-      }}>다시 불러오기</button>}</div>}
+      } : undefined} />
       {!error && !summary && <Feedback>실습을 불러오는 중입니다.</Feedback>}
       {summary && <>
+        {recommended && !summary.active_run_id && (
+          <section className="surface training-quickstart" aria-label="30초 빠른 체험 안내">
+            <div>
+              <strong>처음 방문하셨나요? 30초 추천 체험 동선</strong>
+              <p className="meta">1) 추천 시나리오 시작 → 2) 티켓에서 SOP 검색·AI 분석 버튼 클릭 → 3) 가상 조치 및 교대 인계 확정</p>
+            </div>
+            <button type="button" disabled={pending} onClick={() => void start(recommended)}>
+              추천 실습 바로 체험하기 ({recommended.title ?? recommended.scenario_key})
+            </button>
+          </section>
+        )}
         <section className="surface">
           <h2>{history.length ? '새 실습 또는 재실습' : '새 실습'}</h2>
           {summary.active_run_id && <p>새 실습을 시작하면 현재 회차가 일시정지됩니다. 실습 기록에서 나중에 이어서 진행할 수 있습니다.</p>}
@@ -104,7 +119,7 @@ function TrainingHome({ session }: { session: Session }) {
               <button disabled={pending} onClick={() => void start(scenario)}>{scenario.scenario_key} v{scenario.version} 시작</button>
             </article>
           ))}</div> : <p>현재 시작할 수 있는 시나리오가 없습니다.</p>}
-          {pending && <p role="status">선택한 실습을 여는 중입니다.</p>}
+          {pending && <Feedback>선택한 실습을 준비하고 있습니다… (잠시만 기다려 주세요)</Feedback>}
         </section>
         <section className="surface"><h2>실습 기록</h2>
           {history.length === 0 ? <Feedback kind="empty">저장된 실습 기록이 없습니다.</Feedback> : <ul className="training-list">{history.map(item => (

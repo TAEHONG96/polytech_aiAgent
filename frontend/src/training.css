@@ -20,7 +20,7 @@
 .training-brand { display: flex; gap: 10px; align-items: center; font-weight: 750; }
 .training-brand > span { display: grid; place-items: center; flex: 0 0 32px; height: 32px; background: var(--accent); border-radius: 7px; }
 .training-brand small, .training-account small { display: block; color: #cbd5e1; font-size: 12px; font-weight: 500; }
-.training-sidebar nav { display: flex; justify-content: start; gap: 4px; min-height: 0; margin: 10px 0; }
+.training-sidebar nav { display: flex; flex-wrap: wrap; justify-content: start; gap: 4px; min-height: 0; margin: 10px 0; }
 .training-sidebar nav a { color: inherit; text-decoration: none; padding: 8px 10px; border-radius: 6px; }
 .training-sidebar nav a:hover { background: #334155; }
 .training-sidebar nav a[aria-current="page"] { background: #334a6b; box-shadow: inset 3px 0 #60a5fa; font-weight: 750; }
@@ -101,10 +101,12 @@
 
 @media (max-width: 560px) {
   .training-shell { width: calc(100% - 1rem); padding-top: 1rem; }
+  .training-topbar { flex-wrap: wrap; gap: .35rem; padding-block: .4rem; }
   .training-nav-sections { position: static; }
   .training-shell [id][tabindex] { scroll-margin-top: .5rem; }
   .training-nav a { padding-inline: .45rem; }
   .training-shell .fields, .training-shell .details { grid-template-columns: 1fr; }
+  .training-shell #schedule .training-shifts { grid-template-columns: 1fr; }
   .training-shell form.row { display: grid; }
   .training-entry-form { grid-template-columns: minmax(0, 1fr); }
 }
@@ -141,6 +143,19 @@
 .training-layout .feedback { padding: 9px 12px; border: 1px solid #bfdbfe; border-radius: 6px; background: #eff6ff; color: #1e40af; }
 .training-layout .feedback-empty { background: var(--canvas); border-color: var(--line); color: #475569; }
 .training-layout .feedback-success { background: #f0fdf4; border-color: #bbf7d0; color: #166534; }
+.training-quickstart {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .75rem 1rem;
+  border-left: 4px solid var(--accent);
+  background: #eff6ff;
+}
+.training-quickstart p { margin: .25rem 0 0; }
+.training-shell .sample-chip { min-height: 30px; padding: .2rem .65rem; font-size: 13px; }
+.training-shell form.row { align-items: flex-end; }
+.training-shell form.row label { flex: 1 1 22rem; }
 
 @media (min-width: 1000px) {
   .training-sidebar { position: fixed; inset: 0 auto 0 0; z-index: 3; width: var(--sidebar); display: flex; flex-direction: column; overflow: auto; padding-block: 18px; }

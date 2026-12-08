@@ -322,7 +322,7 @@ for (const { side, origin, delta } of [
 test('교육 화면에서 백그라운드 이동을 멈추고 진행 중인 이동을 드래그로 덮어쓴다', async ({ page }) => {
   await page.clock.install()
   await page.goto('/about')
-  await expect(page.getByRole('heading', { name: '장애 대응 실습 소개' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '데이터센터 운영 교육 시뮬레이션' })).toBeVisible()
   await expect(pet(page)).toBeVisible()
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 300)))
   const initial = await position(pet(page))
@@ -385,7 +385,7 @@ test('연동 이벤트, 수동 정지, 숨김 설정과 정리된 타이머가 �
   await page.getByLabel('캐릭터 표시').uncheck()
   await expect(pet(page)).toBeHidden()
   await page.getByRole('link', { name: '서비스 소개', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '장애 대응 실습 소개' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '데이터센터 운영 교육 시뮬레이션' })).toBeVisible()
   await expect(pet(page)).toBeHidden()
   await page.getByText('컴패니언', { exact: true }).click()
   await expect(page.getByLabel('애니메이션 정지')).toBeChecked()

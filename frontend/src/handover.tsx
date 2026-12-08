@@ -142,9 +142,14 @@ function TicketPicker({ items, selected, onChange }: {
   })
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const trimmed = query.trim()
+    if (!trimmed) {
+      setError('검색할 티켓 번호나 키워드를 입력하세요.')
+      return
+    }
     setError('')
     try {
-      const page = await api<TicketPage>('/tickets?q=' + encodeURIComponent(query.trim()) + '&limit=20')
+      const page = await api<TicketPage>('/tickets?q=' + encodeURIComponent(trimmed) + '&limit=20')
       setFound(page.items)
       setSearched(true)
     } catch (failure) { setError(errorMessage(failure)) }
@@ -222,6 +227,7 @@ export function HandoverDashboard({ session }: { session: Session }) {
     return () => { cancelled = true }
   }, [shiftId])
   async function create() {
+    if (busy) return
     setBusy(true)
     setError('')
     try {

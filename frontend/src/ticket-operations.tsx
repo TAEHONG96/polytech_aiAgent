@@ -118,11 +118,17 @@ export function TicketOperations({ ticket, session, onVersion, trainingPath = ''
 
   function saveTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy) return
     const form = new FormData(event.currentTarget)
+    const title = nullable(form, 'title')
+    if (!title) {
+      setError('작업명을 입력하세요. 공백만 입력할 수 없습니다.')
+      return
+    }
     const due = nullable(form, 'due_at')
     const status = recordingCompletedWork ? 'done' : form.get('status')
     void save(task ? '/work/' + task.id : '/work', task ? 'PUT' : 'POST', {
-      title: nullable(form, 'title'), status,
+      title, status,
       owner_id: trainingPath && status !== 'done' ? null : nullable(form, 'owner_id'),
       due_at: trainingPath ? (task?.due_at ?? null) : due ? new Date(due + ':00+09:00').toISOString() : null,
       note: nullable(form, 'note'),

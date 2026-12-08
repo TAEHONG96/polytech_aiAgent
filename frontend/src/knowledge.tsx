@@ -205,17 +205,27 @@ export function SopDetail({ id, session }: { id: string; session: Session }) {
   )
 }
 
+const sampleQueries = [
+  '서버 부팅 실패와 메인보드 오류',
+  '메모리 ECC 오류 진단',
+  '스토리지 응답 지연',
+]
+
 export function KnowledgeSearch({ session }: { session: Session }) {
+  const [query, setQuery] = useState('')
   const [response, setResponse] = useState<SearchResponse | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  async function search(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    const sourceTypes = form.getAll('source_type')
+  async function runSearch(rawQuery: string, sourceTypes: FormDataEntryValue[], limit: number) {
+    if (busy) return
+    const trimmed = rawQuery.trim()
     setError('')
     setResponse(null)
+    if (!trimmed) {
+      setError('장애 상황 검색어를 입력하세요. 공백만으로는 검색할 수 없습니다.')
+      return
+    }
     if (!sourceTypes.length) {
       setError('검색할 출처 유형을 한 개 이상 선택하세요.')
       return
@@ -225,9 +235,9 @@ export function KnowledgeSearch({ session }: { session: Session }) {
       setResponse(await api<SearchResponse>('/knowledge/search', {
         method: 'POST',
         body: JSON.stringify({
-          query: String(form.get('query') ?? '').trim(),
+          query: trimmed,
           source_types: sourceTypes,
-          limit: Number(form.get('limit')),
+          limit,
         }),
       }, session.csrf_token))
     } catch (failure) {
@@ -237,12 +247,28 @@ export function KnowledgeSearch({ session }: { session: Session }) {
     }
   }
 
+  function search(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    void runSearch(query, form.getAll('source_type'), Number(form.get('limit')))
+  }
+
   return (
     <>
       <div className="row heading"><h1>장애 지식 검색</h1><a href="/knowledge">SOP 목록</a></div>
       <section className="surface">
+        <div className="sample-prompts" role="group" aria-label="예시 검색어">
+          <span className="meta">빠른 예시:</span>
+          {sampleQueries.map(sample => (
+            <button key={sample} type="button" className="secondary sample-chip" disabled={busy}
+              onClick={() => { setQuery(sample); void runSearch(sample, ['SOP', 'TICKET'], 5) }}>
+              {sample}
+            </button>
+          ))}
+        </div>
         <form onSubmit={search}>
-          <label>장애 상황<textarea name="query" rows={3} maxLength={1000} required placeholder="예: 서버 부팅 실패와 메인보드 오류" /></label>
+          <label>장애 상황<textarea name="query" rows={3} maxLength={1000} required value={query}
+            onChange={e => setQuery(e.target.value)} placeholder="예: 서버 부팅 실패와 메인보드 오류" /></label>
           <fieldset className="knowledge-filters">
             <legend>검색 출처</legend>
             <label><input type="checkbox" name="source_type" value="SOP" defaultChecked /> SOP</label>
@@ -254,6 +280,7 @@ export function KnowledgeSearch({ session }: { session: Session }) {
       </section>
       <ErrorNotice message={error} />
       {busy && <p role="status">검색 중입니다.</p>}
+      {busy && <p className="meta">768차원 벡터 색인과 과거 해결 사례를 조회하고 있습니다…</p>}
       {response?.results.length === 0 && <p role="status">이 검색 조건에서 색인된 자료를 찾지 못했습니다.</p>}
       {response?.results.map(result => (
         <article className="surface" key={result.source_id}>

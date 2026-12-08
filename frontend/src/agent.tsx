@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import type { Session, Ticket, TicketPage } from './api'
-import { ErrorNotice } from './ui'
+import { ErrorNotice, Feedback } from './ui'
 
 type RunState = 'queued' | 'running' | 'succeeded' | 'failed'
 interface Statement { text: string; citation_keys: string[]; basis_status: 'supported' | 'insufficient' }
@@ -62,12 +62,18 @@ function rememberRun(runId: string) {
   window.history.replaceState(null, '', url)
 }
 
+const agentSampleQuestions = [
+  { label: '부팅(POST) 장애 원인 분석', question: '서버가 POST 진단에서 멈추는 원인과 우선 점검 순서를 알려줘' },
+  { label: '스토리지 지연 점검 절차', question: '스토리지 응답 지연이 반복될 때 확인할 항목과 관련 SOP를 찾아줘' },
+  { label: '메모리 ECC 오류 대응 권고', question: '메모리 ECC 오류가 발생했을 때 확인된 사실과 재진단 순서를 정리해줘' },
+]
+
 function Statements({ title, items }: { title: string; items: Statement[] }) {
   if (!items.length) return null
-  return <section>
-    <h2>{title}</h2>
-    <ol>{items.map((item, i) => <li key={i}>
-      {item.text}
+  return <section className="agent-report-section">
+    <h3>{title}</h3>
+    <ol className="agent-statement-list">{items.map((item, i) => <li key={i}>
+      <span className="agent-statement-text">{item.text}</span>
       {item.citation_keys.map(key => <a className="agent-citation" href={'#evidence-' + key} key={key}>[{key}]</a>)}
       {item.basis_status === 'insufficient' && <span className="meta"> · 추가 확인 필요</span>}
     </li>)}</ol>
@@ -76,22 +82,22 @@ function Statements({ title, items }: { title: string; items: Statement[] }) {
 
 export function ReportView({ report, sourceHref = (url: string) => url }: { report: Report; sourceHref?: (url: string) => string }) {
   return <>
-    <section className="surface">
-      <h2>분석 요약</h2><p>{report.summary}</p>
+    <section className="surface agent-report-card">
+      <h2>분석 요약</h2><p className="knowledge-text agent-report-summary">{report.summary}</p>
       <Statements title="확인된 사실" items={report.confirmed_facts} />
       <Statements title="가능한 원인" items={report.hypotheses} />
       <Statements title="권장 진단 절차" items={report.diagnostic_steps} />
-      {!!report.additional_information.length && <section><h2>추가 확인 정보</h2>
+      {!!report.additional_information.length && <section className="agent-report-section"><h3>추가 확인 정보</h3>
         <ul>{report.additional_information.map((item, i) => <li key={i}>{item}</li>)}</ul>
       </section>}
-      {!!report.limitations.length && <section><h2>불확실성과 제한 사항</h2>
+      {!!report.limitations.length && <section className="agent-report-section"><h3>불확실성과 제한 사항</h3>
         <ul>{report.limitations.map((item, i) => <li key={i}>{item}</li>)}</ul>
       </section>}
     </section>
-    {!!report.evidence.length && <section className="surface">
+    {!!report.evidence.length && <section className="surface agent-report-card">
       <h2>참고 출처</h2>
       {report.evidence.map(source => <article className="agent-evidence" key={source.key} id={'evidence-' + source.key}>
-        <h3>[{source.key}] <a href={sourceHref(source.source_url)}>{source.title}</a></h3>
+        <h3><span className="agent-citation agent-citation-badge">[{source.key}]</span> <a href={sourceHref(source.source_url)}>{source.title}</a></h3>
         <p className="meta">{evidenceLabel[source.kind] ?? source.kind}
           {source.page_number !== null && ' · ' + source.page_number + '쪽'}
           {source.section && ' · ' + source.section}
@@ -152,6 +158,7 @@ export function AgentPage({ session }: { session: Session }) {
   }, [runId])
 
   async function start(question: string, ticketId: string | null) {
+    if (busy) return
     setNotify('')
     setBusy(true)
     try {
@@ -174,14 +181,28 @@ export function AgentPage({ session }: { session: Session }) {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy || active) return
     const question = message.trim()
-    if (question) void start(question, ticket || null)
+    if (!question) {
+      setNotify('분석할 장애 증상이나 질문을 입력하세요. 공백만 입력할 수 없습니다.')
+      return
+    }
+    void start(question, ticket || null)
   }
 
   return <>
     <h1>AI 장애 분석</h1>
     <ErrorNotice message={notify} />
     <section className="surface">
+      <div className="sample-prompts" role="group" aria-label="예시 분석 질문">
+        <span className="meta">빠른 예시:</span>
+        {agentSampleQuestions.map(sample => (
+          <button key={sample.label} type="button" className="secondary sample-chip" disabled={busy || active}
+            onClick={() => { setMessage(sample.question); void start(sample.question, ticket || null) }}>
+            {sample.label}
+          </button>
+        ))}
+      </div>
       <form onSubmit={submit}>
         <label>분석할 장애<textarea name="message" rows={4} maxLength={2000} required
           value={message} onChange={e => setMessage(e.target.value)}
@@ -194,14 +215,17 @@ export function AgentPage({ session }: { session: Session }) {
             {ticketOptions.map(item => <option key={item.id} value={item.id}>{item.number} · {item.title}</option>)}
           </select></label>
         </div>
-        <button disabled={busy || active}>분석 요청</button>
+        <button disabled={busy || active}>{busy ? '요청 중…' : active ? '분석 중…' : '분석 요청'}</button>
       </form>
+      {active && <Feedback>AI가 티켓·SOP 자료를 조회하며 분석 중입니다… (최대 수십 초 소요될 수 있습니다)</Feedback>}
     </section>
     {run && <>
       <section className="surface">
         <div className="row heading"><h2>분석 요청</h2><span role="status">{statusText[run.status]} · 도구 {run.tool_calls.length}/{run.tool_limit}</span></div>
         <p className="knowledge-text">{run.message}</p>
-        {run.model && <p className="meta">{run.provider} · {run.model}</p>}
+        {run.model && <p className="meta">{run.provider} · {run.model} · {run.provider === 'fake'
+          ? '시연용 모의 응답 · AI 초안은 참고 자료입니다.'
+          : 'AI 생성 초안은 참고 자료이며 담당자 검증이 필요합니다.'}</p>}
         {run.error && <><ErrorNotice message={run.error.message} />
           {run.error.retryable && <button disabled={busy} onClick={() => void start(run.message, run.ticket_id)}>다시 시도</button>}
         </>}
