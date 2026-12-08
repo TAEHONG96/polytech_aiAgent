@@ -223,7 +223,9 @@ export function AgentPage({ session }: { session: Session }) {
       <section className="surface">
         <div className="row heading"><h2>분석 요청</h2><span role="status">{statusText[run.status]} · 도구 {run.tool_calls.length}/{run.tool_limit}</span></div>
         <p className="knowledge-text">{run.message}</p>
-        {run.model && <p className="meta">{run.provider} · {run.model}</p>}
+        {run.model && <p className="meta">{run.provider} · {run.model} · {run.provider === 'fake'
+          ? '시연용 모의 응답 · AI 초안은 참고 자료입니다.'
+          : 'AI 생성 초안은 참고 자료이며 담당자 검증이 필요합니다.'}</p>}
         {run.error && <><ErrorNotice message={run.error.message} />
           {run.error.retryable && <button disabled={busy} onClick={() => void start(run.message, run.ticket_id)}>다시 시도</button>}
         </>}

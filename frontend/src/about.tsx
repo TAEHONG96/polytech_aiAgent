@@ -205,9 +205,9 @@ const kiroShowcaseStates: { state: CompanionState; label: string; tag: string; m
   },
   {
     state: 'thinking',
-    label: '도구·RAG 조사',
+    label: '근거 조사',
     tag: 'Function Calling + RAG',
-    message: '티켓 이력과 768차원 pgvector 인덱스를 대조해 근거 키를 모으고 있어요.',
+    message: '현재 티켓과 승인 SOP를 살펴보고, 점검에 참고할 과거 장애 기록을 찾고 있어요.',
   },
   {
     state: 'chatting',
@@ -219,31 +219,26 @@ const kiroShowcaseStates: { state: CompanionState; label: string; tag: string; m
     state: 'happy',
     label: '검증 완료',
     tag: 'Structured Output',
-    message: '사실·가설·점검 순서와 인용 출처가 JSON Schema 검증을 통과했습니다!',
+    message: '확인된 사실과 아직 확인할 가설을 정리했어요. 다음 점검에 쓸 근거도 함께 볼 수 있어요.',
   },
-]
-
-const operatorFeatures = [
-  { href: '/tickets', title: '장애 티켓', description: '장애를 등록하고 우선순위, 상태, 담당 정보를 관리하며 처리 이력과 해결 내용을 추적합니다.' },
-  { href: '/knowledge', title: 'SOP 문서', description: '운영 절차 문서를 등록하고 청킹·임베딩 색인 상태를 실시간으로 확인합니다.' },
-  {
-    href: '/knowledge/search',
-    title: '지식 검색 (RAG)',
-    description: 'SOP와 해결 티켓을 768차원 벡터로 임베딩하고 PostgreSQL + pgvector 코사인 유사도로 관련 구절을 찾아 보여줍니다.',
-  },
-  {
-    href: '/agent',
-    title: 'AI 장애 분석',
-    description: 'Gemini 에이전트가 Function Calling으로 티켓·SOP·유사 사례를 조회하고 Structured Output으로 분석 초안을 생성합니다.',
-  },
-  { href: '/handovers', title: '교대 인수인계', description: '교대 회차별 티켓과 작업 기록을 검토하고, 인계조 확정과 인수조 확인을 남깁니다.' },
 ]
 
 const trainingSteps = [
-  { step: '1단계 · 인계 확인', title: '이전 교대 인계 읽기', description: '미결 장애와 주의사항을 확인하고 현재 근무 회차의 우선순위를 파악합니다.' },
-  { step: '2단계 · 조사 및 RAG', title: '티켓·승인 SOP 탐색', description: '티켓 이력과 768차원 벡터 기반 SOP 지식 검색으로 원인 가설을 좁힙니다.' },
-  { step: '3단계 · 키로 협업', title: '가상 조치 & 승인형 워크플로', description: '선제적 힌트와 승인형 워크플로로 절차를 점검한 뒤 가상 조치를 수행합니다.' },
-  { step: '4단계 · 인계 및 평가', title: '교대 인계 확정 & 피드백', description: '조치 결과를 다음 근무조에 인계하고 행동 기록 기반의 평가 판정 근거를 확인합니다.' },
+  { title: '이전 교대 인수', description: '진행 중이거나 대기 중인 티켓 두 건을 넘겨받고, 해결된 사례를 참고해 이번 교대의 우선순위를 정합니다.' },
+  { title: '티켓 조사와 근거 확인', description: '반복 장애와 정보가 부족한 티켓을 조사합니다. 승인된 표준 운영 절차(SOP)와 동일 호스트의 과거 장애 기록에서 판단 근거를 찾습니다.' },
+  { title: '가상 조치와 재검증', description: '조건을 확인한 뒤 가상 조치를 수행하고 같은 지표를 다시 측정합니다. 근거가 부족하면 조치를 보류하고 필요한 자료를 요청합니다.' },
+  { title: '다음 교대 인계와 평가', description: '티켓별 조치 결과, 잔여 위험, 다음 확인 항목을 다음 근무조에 인계합니다. 조치 이력과 발신 인계를 바탕으로 실습 평가를 확인합니다.' },
+]
+
+const scenarioTopics = [
+  { title: '부팅', description: 'POST 정지와 부팅 장치 미인식' },
+  { title: '메모리', description: 'ECC 오류 증가와 프로세스 메모리 압박' },
+  { title: '스토리지', description: '응답 지연과 이중 경로 축소' },
+  { title: '네트워크', description: '링크 플랩과 구간별 패킷 손실' },
+  { title: '전원', description: '전원 이중화 상실과 센서 기록 누락' },
+  { title: 'BMC 관리 접속', description: '관리 접속 시간 초과와 원격 콘솔 끊김' },
+  { title: '긴급 장애', description: 'P1 대응 시간선과 서비스별 복구 확인' },
+  { title: '복구 감시', description: '복구 후 간헐 오류와 재발 관찰' },
 ]
 
 function TechIcon({ kind }: { kind: TechItem['icon'] }) {
@@ -302,32 +297,30 @@ export function AboutPage({ mode, signedIn }: { mode: 'operator' | 'trainee'; si
         <div className="about-hero-copy">
           <span className="about-eyebrow">
             <span className="about-live-dot" aria-hidden="true" />
-            DCO Ticket Assistant · AI 에이전트 아키텍처
+            DCO Labs
           </span>
-          <h1 id="about-title">{mode === 'trainee' ? '장애 대응 실습 소개' : 'IT 운영 지원 소개'}</h1>
+          <h1 id="about-title">데이터센터 운영 교육 시뮬레이션</h1>
           <p className="about-lead">
-            {mode === 'trainee'
-              ? '가상 데이터센터에서 이전 교대의 인계를 읽고, 768차원 RAG 지식 검색과 AI 에이전트 키로(Kiro)의 협업으로 장애를 조사해 다음 근무조에 인계합니다.'
-              : '장애 접수부터 PostgreSQL + pgvector 기반 SOP 검색, Function Calling 분석 초안 검토, 교대 인수인계까지 한곳에서 운영하는 AI 지원 플랫폼입니다.'}
+            가상 데이터센터의 교대 근무자가 되어 이전 근무조의 티켓을 인수하고, 장애를 조사해 가상 조치를 수행합니다.
+            조치 결과와 남은 위험을 다음 근무조에 전달하는 과정까지 한 회차에서 실습합니다.
           </p>
-          <div className="about-kpi-row" aria-label="핵심 적용 지표">
-            <span className="about-kpi"><strong>13</strong> 구현 기술</span>
-            <span className="about-kpi"><strong>768차원</strong> 벡터 임베딩</span>
-            <span className="about-kpi"><strong>6 + 6</strong> 개발·서비스 Skill</span>
-            <span className="about-kpi"><strong>Playwright</strong> 자동 검증</span>
+          <div className="about-kpi-row" aria-label="합성 운영 코퍼스 구성">
+            <span className="about-kpi"><strong>8종</strong> 장애 시나리오</span>
+            <span className="about-kpi"><strong>20개</strong> 승인 SOP</span>
+            <span className="about-kpi"><strong>80개</strong> 실습 티켓 템플릿</span>
           </div>
           <div className="about-cta-row">
             {mode === 'trainee'
               ? <a className="about-btn-primary" href="/simulation">내 실습 열기</a>
               : !signedIn && <a className="about-btn-primary" href="/login">로그인하고 체험하기</a>}
-            <a className="about-btn-ghost" href="#tech-matrix">구현 기술 13종 보기</a>
+            <a className="about-btn-ghost" href="#training-scenarios">실습 시나리오 보기</a>
           </div>
         </div>
 
         <aside className="about-kiro-stage" aria-label="AI 어시스턴트 키로 상태 미리보기">
           <div className="about-kiro-header">
             <strong>AI 파트너 · 키로 (Kiro)</strong>
-            <span>상태별 협업 시뮬레이션</span>
+            <span>실습 중 키로의 도움 미리보기</span>
           </div>
           <div className="about-kiro-viewport">
             <div className="about-kiro-avatar-wrap">
@@ -359,6 +352,44 @@ export function AboutPage({ mode, signedIn }: { mode: 'operator' | 'trainee'; si
             ))}
           </div>
         </aside>
+      </section>
+
+      <section className="about-section" aria-labelledby="service-flow-title">
+        <div className="about-section-head">
+          <div>
+            <h2 id="service-flow-title">한 회차의 실습 흐름</h2>
+            <p>이전 근무조, 현재 교육생, 다음 근무조의 12시간 교대가 이어집니다. 시나리오마다 티켓 다섯 건을 다룹니다.</p>
+          </div>
+        </div>
+        <div className="about-feature-grid">
+          {trainingSteps.map(({ title, description }) => (
+            <article className="about-feature-card" key={title}>
+              <h3>{title}</h3>
+              <p>{description}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="about-section" id="training-scenarios" aria-labelledby="training-scenarios-title">
+        <div className="about-section-head">
+          <div>
+            <h2 id="training-scenarios-title">합성 운영 코퍼스의 실습 시나리오</h2>
+            <p>교육용 티켓과 가상 측정값으로 장애 유형별 대응을 연습합니다.</p>
+          </div>
+        </div>
+        <div className="about-feature-grid">
+          {scenarioTopics.map(({ title, description }) => (
+            <article className="about-feature-card" key={title}>
+              <h3>{title}</h3>
+              <p>{description}</p>
+            </article>
+          ))}
+        </div>
+        <article className="about-feature-card">
+          <h3>예시 · 네트워크 경로 전환 판단</h3>
+          <p>양단 포트 지표와 우회 시험 결과로 가상 전환 조건을 확인합니다. 전환했다면 같은 대상의 패킷 손실률을 다시 측정하고, 반대편 표본이 없다면 자료를 요청한 뒤 다음 교대에 확인 항목을 전달합니다.</p>
+        </article>
       </section>
 
       <section className="about-section" aria-labelledby="architecture-flow-title">
@@ -466,39 +497,6 @@ export function AboutPage({ mode, signedIn }: { mode: 'operator' | 'trainee'; si
         </details>
       </section>
 
-      <section className="about-section" aria-labelledby="service-flow-title">
-        <div className="about-section-head">
-          <div>
-            <h2 id="service-flow-title">{mode === 'trainee' ? '실습 진행 흐름' : '주요 운영 기능'}</h2>
-            <p>
-              {mode === 'trainee'
-                ? '교육생은 가상 데이터센터 교대 근무 시나리오 안에서 아래 단계를 수행합니다.'
-                : '운영자와 교육 환경이 공유하는 핵심 업무 화면입니다.'}
-            </p>
-          </div>
-        </div>
-
-        {mode === 'trainee' ? (
-          <div className="about-feature-grid">
-            {trainingSteps.map(item => (
-              <article className="about-feature-card" key={item.step}>
-                <span className="about-chip">{item.step}</span>
-                <h3>{item.title}</h3>
-                <p>{item.description}</p>
-              </article>
-            ))}
-          </div>
-        ) : (
-          <div className="about-feature-grid">
-            {operatorFeatures.map(({ href, title, description }) => (
-              <article className="about-feature-card" key={href}>
-                <h3>{signedIn ? <a href={href}>{title}</a> : title}</h3>
-                <p>{description}</p>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
     </div>
   )
 }

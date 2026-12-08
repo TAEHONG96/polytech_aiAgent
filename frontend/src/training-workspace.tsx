@@ -606,7 +606,11 @@ function TrainingAnalysis({ base, path, session, readOnly }: { base: string; pat
     </div>}
     {readOnly && !analysisId && <p>이 주소에 연결된 분석 기록이 없습니다.</p>}
     {analysis?.result && <>
-      <Feedback kind="success">AI 분석이 완료되었습니다.</Feedback>
+      <Feedback kind="success">
+        {analysis.provider === 'fake'
+          ? 'AI 분석이 완료되었습니다. (시연용 모의 응답 · 참고용 초안)'
+          : 'AI 분석이 완료되었습니다. (AI 생성 초안 · 사실과 가설을 검증하세요)'}
+      </Feedback>
       <div className="training-workgrid training-analysis-results"><ReportView report={analysis.result} sourceHref={trainingSourceHref} /></div>
     </>}
   </section>

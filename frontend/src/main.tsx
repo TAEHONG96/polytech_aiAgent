@@ -17,7 +17,9 @@ import './style.css'
 import './training.css'
 
 const priorities: Severity[] = ['P1', 'P2', 'P3', 'P4']
-const showDemoAccount = import.meta.env.VITE_PUBLIC_DEMO === 'true'
+const demoUsername = import.meta.env.VITE_PUBLIC_DEMO_USERNAME?.trim()
+const demoPassword = import.meta.env.VITE_PUBLIC_DEMO_PASSWORD?.trim()
+const showDemoAccount = import.meta.env.VITE_PUBLIC_DEMO === 'true' && Boolean(demoUsername && demoPassword)
 const CompanionPet = lazy(() => import('./companion/CompanionPet'))
 const koreanDate = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short',
@@ -93,7 +95,7 @@ function Login({ onLogin, path }: { onLogin: (session: Session) => void; path: s
   return (
     <section className="surface narrow training-login">
       <div className="login-intro">
-        <p className="login-intro-badge">DCO Ticket Assistant · AI 장애 대응 시뮬레이터</p>
+        <p className="login-intro-badge">DCO Labs · AI 장애 대응 시뮬레이터</p>
         <p className="login-intro-lead">
           가상 데이터센터 장애를 SOP 검색과 AI 에이전트(키로) 협업으로 진단하고 교대 인수인계까지 체험하는 플랫폼입니다.
         </p>
@@ -106,10 +108,10 @@ function Login({ onLogin, path }: { onLogin: (session: Session) => void; path: s
       {showDemoAccount && !joining && <aside className="demo-account" aria-labelledby="demo-account-title">
         <h2 id="demo-account-title">시연용 데모 계정</h2>
         <dl className="details">
-          <div><dt>사용자명</dt><dd><code>demo</code></dd></div>
-          <div><dt>비밀번호</dt><dd><code>local-demo-password</code></dd></div>
+          <div><dt>사용자명</dt><dd><code>{demoUsername}</code></dd></div>
+          <div><dt>비밀번호</dt><dd><code>{demoPassword}</code></dd></div>
         </dl>
-        <p className="meta">공용 계정입니다. 시연에는 가상 데이터만 사용해 주세요.</p>
+        <p className="meta">공용 계정입니다. 시연에는 격리된 가상 데이터만 사용해 주세요.</p>
       </aside>}
       <ErrorNotice message={error} showLogin={false} />
       {created && <p role="status">교육 계정이 만들어졌습니다. 새 계정으로 로그인하세요.</p>}
@@ -404,7 +406,7 @@ function App() {
   if (session && trainee) return <CompanionContextProvider path={path} enabled={session.corpus_training === true}><div className="training-layout">
     <a className="skip-link" href="#main-content">본문으로 이동</a>
     <aside className="training-sidebar">
-      <div className="training-brand"><span aria-hidden="true">D</span><div>DCO Ticket Assistant<small>장애 대응 실습</small></div></div>
+      <div className="training-brand"><span aria-hidden="true">D</span><div>DCO Labs<small>장애 대응 실습</small></div></div>
       <nav aria-label="교육 메뉴">
         <a href="/simulation" aria-current={path === '/simulation' || path === '/' ? 'page' : undefined}>내 실습</a>
         {trainingRun && <>
@@ -432,7 +434,7 @@ function App() {
       <a className="skip-link" href="#main-content">본문으로 이동</a>
       <header><nav className="shell row">
         <div className="row">
-          <a className="brand" href="/tickets">IT 운영 지원</a>
+          <a className="brand" href={session ? '/tickets' : '/login'}>DCO Labs</a>
           <a href="/about" aria-current={path === '/about' ? 'page' : undefined}>소개</a>
           {session && <><a href="/tickets">장애 티켓</a><a href="/knowledge">SOP 문서</a><a href="/knowledge/search">지식 검색</a><a href="/agent">AI 장애 분석</a><a href="/handovers" aria-current={path.startsWith('/handovers') ? 'page' : undefined}>교대 인수인계</a></>}
         </div>
