@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 680" width="1180" height="680" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">DCO Ticket Assistant 시스템 및 운영 자동화 아키텍처</title>
+  <desc id="arch-desc">교육생 Web UI와 Ubuntu Server Docker Compose 내부의 Nginx·FastAPI, 시뮬레이션 엔진, AI Agent, 컴패니언 AI, PostgreSQL+pgvector 구성 및 운영 자동화용 Discord Bot, MCP Server, Playwright Runner 연결 구조</desc>
+  <defs>
+    <style>
+      .bg { fill: #0e1a28; stroke: #30475a; stroke-width: 1.5; }
+      .zone { fill: #101d2c; stroke: #466178; stroke-width: 1.5; stroke-dasharray: 7 5; }
+      .box { fill: #142333; stroke: #567187; stroke-width: 1.6; }
+      .box-mint { fill: #102a2e; stroke: #79f4d0; stroke-width: 1.8; }
+      .box-purple { fill: #1b1e36; stroke: #a996ff; stroke-width: 1.7; }
+      .box-blue { fill: #12233b; stroke: #5ea8ff; stroke-width: 1.8; }
+      .box-amber { fill: #241f18; stroke: #ffcd82; stroke-width: 1.7; }
+      .box-sky { fill: #132234; stroke: #7ab8ff; stroke-width: 1.7; }
+      .line { fill: none; stroke: #607c92; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      .line-mint { fill: none; stroke: #79f4d0; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      .line-amber { fill: none; stroke: #ffcd82; stroke-width: 1.8; stroke-dasharray: 5 4; stroke-linecap: round; stroke-linejoin: round; }
+      .pill-bg { fill: #0e1a28; stroke: #30475a; stroke-width: 1; }
+      text { font-family: "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif; text-anchor: middle; }
+      .title { fill: #f3f7fa; font-size: 16.5px; font-weight: 700; }
+      .title-lg { fill: #f3f7fa; font-size: 17.5px; font-weight: 700; }
+      .sub { fill: #b2c4d2; font-size: 13px; font-weight: 500; }
+      .sub-mint { fill: #c6f7e8; font-size: 12.2px; font-weight: 500; }
+      .sub-purple { fill: #d5ccff; font-size: 13px; font-weight: 500; }
+      .sub-blue { fill: #c8e0ff; font-size: 13px; font-weight: 500; }
+      .sub-amber { fill: #ffe4ba; font-size: 12px; font-weight: 500; }
+      .note { fill: #8ea6b8; font-size: 11.8px; font-weight: 400; }
+      .note-mint { fill: #8ec9ba; font-size: 11.8px; font-weight: 400; }
+      .note-purple { fill: #9e93cc; font-size: 11.8px; font-weight: 400; }
+      .note-blue { fill: #8cb4e0; font-size: 11.8px; font-weight: 400; }
+      .note-amber { fill: #cbb490; font-size: 11.8px; font-weight: 400; }
+      .kicker { font-size: 10.5px; font-weight: 700; letter-spacing: 0.9px; }
+      .k-muted { fill: #9bb1c2; }
+      .k-mint { fill: #79f4d0; }
+      .k-purple { fill: #c2b5ff; }
+      .k-amber { fill: #ffcd82; }
+      .k-sky { fill: #8ec5ff; }
+      .zone-label { fill: #b2c4d2; font-size: 13px; font-weight: 600; }
+      .pill-text { fill: #b2c4d2; font-size: 11.5px; font-weight: 600; }
+      .pill-text-mint { fill: #79f4d0; font-size: 11.5px; font-weight: 600; }
+      .pill-text-amber { fill: #ffcd82; font-size: 11px; font-weight: 600; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#607c92"/>
+    </marker>
+    <marker id="arrow-mint" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#79f4d0"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#ffcd82"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect class="bg" x="1" y="1" width="1178" height="678" rx="16"/>
+
+  <!-- ================= LEFT: CORE SERVICE ================= -->
+  <!-- Top Actor -->
+  <rect class="box" x="249" y="24" width="260" height="62" rx="12"/>
+  <text class="title-lg" x="379" y="51">교육생 / Web UI</text>
+  <text class="sub" x="379" y="72">React SPA · 실습 · SOP · 키로</text>
+
+  <!-- Dashed Ubuntu Server Container -->
+  <rect class="zone" x="28" y="108" width="702" height="544" rx="18"/>
+  <text class="zone-label" x="379" y="635">Ubuntu Server · Docker Compose</text>
+
+  <!-- Connector: Web UI -> Nginx/FastAPI -->
+  <path class="line" d="M 379 86 L 379 132" marker-end="url(#arrow)"/>
+
+  <!-- Layer 1: Nginx · FastAPI -->
+  <rect class="box" x="219" y="136" width="320" height="68" rx="12"/>
+  <text class="title-lg" x="379" y="165">Nginx · FastAPI</text>
+  <text class="sub" x="379" y="187">동일 출처 프록시 · REST API · 세션 검증</text>
+
+  <!-- Branching: Nginx/FastAPI -> 3 Engines -->
+  <path class="line" d="M 379 204 L 379 234"/>
+  <path class="line" d="M 148 234 L 610 234"/>
+  <path class="line" d="M 148 234 L 148 260" marker-end="url(#arrow)"/>
+  <path class="line" d="M 379 234 L 379 260" marker-end="url(#arrow)"/>
+  <path class="line" d="M 610 234 L 610 260" marker-end="url(#arrow)"/>
+
+  <!-- Layer 2: Simulation Engine -->
+  <rect class="box" x="47" y="264" width="202" height="136" rx="12"/>
+  <text class="kicker k-muted" x="148" y="290">SIMULATION</text>
+  <text class="title" x="148" y="317">시뮬레이션 엔진</text>
+  <text class="sub" x="148" y="346">상태 전이 · 안전 검증</text>
+  <text class="note" x="148" y="369">가상 조치 · 선행 조건 · 평가</text>
+
+  <!-- Layer 2: AI Agent -->
+  <rect class="box-mint" x="278" y="264" width="202" height="136" rx="12"/>
+  <text class="kicker k-mint" x="379" y="290">GEMINI WORKER</text>
+  <text class="title" x="379" y="317">AI Agent</text>
+  <text class="sub-mint" x="379" y="346">Gemini · Function Calling</text>
+  <text class="note-mint" x="379" y="369">서비스 Skill · RAG 출처 검증</text>
+
+  <!-- Layer 2: Companion AI -->
+  <rect class="box-purple" x="509" y="264" width="202" height="136" rx="12"/>
+  <text class="kicker k-purple" x="610" y="290">KIRO COMPANION</text>
+  <text class="title" x="610" y="317">컴패니언 AI</text>
+  <text class="sub-purple" x="610" y="346">행동 감지 · 능동 개입</text>
+  <text class="note-purple" x="610" y="369">승인형 UI · 적응형 힌트</text>
+
+  <!-- Converging: 3 Engines -> PostgreSQL -->
+  <path class="line" d="M 148 400 L 148 435"/>
+  <path class="line" d="M 379 400 L 379 435"/>
+  <path class="line" d="M 610 400 L 610 435"/>
+  <path class="line" d="M 148 435 L 610 435"/>
+  <path class="line" d="M 379 435 L 379 465" marker-end="url(#arrow)"/>
+
+  <!-- Layer 3: PostgreSQL + pgvector -->
+  <rect class="box-blue" x="64" y="469" width="630" height="122" rx="14"/>
+  <text class="title-lg" x="379" y="509">PostgreSQL + pgvector</text>
+  <text class="sub-blue" x="379" y="537">SOP · 티켓 · 장애 이력 · 시뮬레이션 상태</text>
+  <text class="note-blue" x="379" y="563">내부 DB 네트워크 · named volume · 벡터 유사도 검색</text>
+
+  <!-- ================= RIGHT: OPS AUTOMATION ================= -->
+  <!-- Top Actor -->
+  <rect class="box-amber" x="784" y="24" width="292" height="62" rx="12"/>
+  <text class="title" x="930" y="51">운영자 · Codex · systemd</text>
+  <text class="sub-amber" x="930" y="72">원격 명령 · 정기 Smoke · 오류 분석</text>
+
+  <!-- Dashed Ops Container -->
+  <rect class="zone" x="766" y="108" width="394" height="544" rx="18"/>
+  <text class="zone-label" x="963" y="635">운영 자동화 · QA &amp; 원격 제어</text>
+
+  <!-- Connector: Operator -> Discord Bot -->
+  <path class="line" d="M 930 86 L 930 132" marker-end="url(#arrow)"/>
+
+  <!-- Ops Box 1: Discord Bot -->
+  <rect class="box-amber" x="784" y="136" width="292" height="114" rx="12"/>
+  <text class="kicker k-amber" x="930" y="159">GATEWAY · SLASH COMMAND</text>
+  <text class="title" x="930" y="185">Discord Bot</text>
+  <text class="sub-amber" x="930" y="211">/smoke · /regression · /analyze · /recover</text>
+  <text class="note-amber" x="930" y="233">5분 단일 승인 QA 복구 · 채널 알림</text>
+
+  <!-- Connector: Discord Bot <-> MCP Server -->
+  <path class="line" d="M 930 250 L 930 294" marker-end="url(#arrow)"/>
+  <rect class="pill-bg" x="858" y="262" width="144" height="22" rx="11"/>
+  <text class="pill-text" x="930" y="277">Unix 소켓 Relay</text>
+
+  <!-- Ops Box 2: MCP Server -->
+  <rect class="box-mint" x="784" y="298" width="292" height="120" rx="12"/>
+  <text class="kicker k-mint" x="930" y="321">PYTHON MCP SDK · STDIO</text>
+  <text class="title" x="930" y="347">MCP Server</text>
+  <text class="sub-mint" x="930" y="373">run_smoke_test · run_regression_test</text>
+  <text class="note-mint" x="930" y="395">get_test_result · 실행 ID · 파일 잠금</text>
+
+  <!-- Connector: MCP Server -> Playwright -->
+  <path class="line" d="M 930 418 L 930 464" marker-end="url(#arrow)"/>
+  <rect class="pill-bg" x="868" y="431" width="124" height="22" rx="11"/>
+  <text class="pill-text" x="930" y="446">공통 Test Runner</text>
+
+  <!-- Ops Box 3: Playwright -->
+  <rect class="box-sky" x="784" y="468" width="292" height="123" rx="12"/>
+  <text class="kicker k-sky" x="930" y="491">HEADLESS CHROMIUM</text>
+  <text class="title" x="930" y="517">Playwright</text>
+  <text class="sub-blue" x="930" y="543">운영 읽기 Smoke · 격리 QA 회귀</text>
+  <text class="note-blue" x="930" y="565">실패 Trace · 스크린샷 · SMTP 알림</text>
+
+  <!-- Cross-boundary: Playwright -> Nginx/FastAPI -->
+  <path class="line-mint" d="M 784 508 L 748 508 L 748 170 L 543 170" marker-end="url(#arrow-mint)"/>
+  <rect class="pill-bg" x="558" y="159" width="152" height="22" rx="11"/>
+  <text class="pill-text-mint" x="634" y="174">Smoke · QA 회귀 검증</text>
+
+  <!-- Feedback loop: Playwright -> Discord Bot (Outbox summary) -->
+  <path class="line-amber" d="M 1076 530 L 1118 530 L 1118 193 L 1080 193" marker-end="url(#arrow-amber)"/>
+  <rect class="pill-bg" x="1081" y="347" width="74" height="22" rx="11"/>
+  <text class="pill-text-amber" x="1118" y="362">요약 · 알림</text>
+</svg>

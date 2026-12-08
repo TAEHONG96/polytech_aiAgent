@@ -23,8 +23,14 @@ h3{font-size:clamp(1.05rem,1.85vw,1.6rem);margin-bottom:.55rem}
 p,li{line-height:1.58}
 .lead{color:var(--muted);font-size:clamp(1.05rem,2vw,1.65rem);max-width:46ch}
 .accent{color:var(--mint)}
-.split,.grid,.flow,.steps{display:grid;gap:14px;margin-top:clamp(16px,3.5vh,36px)}
+.split,.arch-split,.grid,.flow,.steps{display:grid;gap:14px;margin-top:clamp(16px,3.5vh,36px)}
 .split{grid-template-columns:1fr 1fr;align-items:center}
+.arch-split{grid-template-columns:1.42fr 1fr;align-items:center;gap:18px;margin-top:clamp(14px,2.5vh,26px)}
+.arch-cards{display:grid;gap:10px}
+.arch-cards .card{padding:clamp(10px,1.35vw,16px)}
+.arch-cards h3{font-size:clamp(.98rem,1.45vw,1.22rem);margin-bottom:.25rem}
+.arch-cards p{font-size:clamp(.86rem,1.02vw,.95rem);line-height:1.48}
+.arch-figure img{max-height:56vh;width:100%;border:1px solid var(--line);border-radius:14px}
 .grid,.flow{grid-template-columns:repeat(3,minmax(0,1fr))}
 .steps{padding:0;list-style:none;counter-reset:demo}
 .card,.step{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:clamp(14px,2vw,25px)}
@@ -49,7 +55,8 @@ a{color:var(--mint)}
 .warning{color:var(--amber);font-size:.95rem;margin-top:12px}
 .verify{margin-top:16px}
 .verify h2{font-size:clamp(1.8rem,4vw,3.6rem)}
-@media(max-width:760px){.split,.grid,.flow{grid-template-columns:1fr}.slide{min-height:auto}.keys{display:none} img{max-height:42vh}}
+#architecture h2{font-size:clamp(1.85rem,4.1vw,3.9rem)}
+@media(max-width:760px){.split,.arch-split,.grid,.flow{grid-template-columns:1fr}.slide{min-height:auto}.keys{display:none} img{max-height:42vh}}
 @media print{ :root{color-scheme:light;--bg:white;--panel:#edf2f5;--line:#8293a0;--ink:#142333;--muted:#34495a;--mint:#006552;--amber:#764000}.slide[hidden]{display:block!important}.slide{break-after:page;min-height:0;padding:16px 0}.slide:last-child{break-after:auto}.top,.controls,.tabs{display:none!important}h1,h2{font-size:32pt}}
 </style>
 </head>
@@ -83,12 +90,16 @@ a{color:var(--mint)}
 
 <section class="slide" id="architecture">
 <div class="kicker">시스템 아키텍처</div>
-<h2 tabindex="-1">서버가 상태를 기록하고<br><span class="accent">AI가 근거를 연결합니다</span></h2>
-<p class="lead">Docker Compose에서 Nginx가 React 화면과 FastAPI를 같은 출처로 제공합니다.</p>
-<div class="flow">
-<div class="card"><h3>React → FastAPI</h3><p>회차 소유권과 티켓 전이를 확인합니다. 가상 조치의 선행 조건을 검사하고 상태 변경과 이력을 함께 저장합니다.</p></div>
-<div class="card"><h3>FastAPI ↔ PostgreSQL</h3><p>티켓·이벤트·인계·평가를 보존합니다. pgvector로 승인된 SOP와 해결 사례의 관련 구절을 찾습니다.</p></div>
-<div class="card"><h3>Worker ↔ Gemini</h3><p>실행 문맥에서 서비스 Skill을 선택합니다. Function Calling으로 허용된 조회 도구를 실행하고 응답의 출처를 검증합니다.</p></div>
+<h2 tabindex="-1">서버가 상태를 기록하고<br><span class="accent">AI와 자동화가 연결합니다</span></h2>
+<p class="lead">Docker Compose 서비스 코어와 MCP · Discord Bot · Playwright 운영 자동화를 분리해 구성했습니다.</p>
+<div class="arch-split">
+<figure class="arch-figure"><a href="ppt/architecture.svg" target="_blank" rel="noopener"><img src="ppt/architecture.svg" alt="교육생 Web UI와 Ubuntu Server Docker Compose 내부의 Nginx·FastAPI, 시뮬레이션 엔진, AI Agent, 컴패니언 AI, PostgreSQL+pgvector 및 운영 자동화용 Discord Bot, MCP Server, Playwright 아키텍처 다이어그램"></a><figcaption>서비스 코어(시뮬레이션·AI·컴패니언)와 운영 자동화(Discord Bot·MCP·Playwright) 구성도</figcaption></figure>
+<div class="arch-cards">
+<div class="card"><h3>Nginx · FastAPI · 시뮬레이션</h3><p>동일 출처 프록시와 회차 권한·티켓 전이를 확인합니다. 가상 조치의 선행 조건과 상태를 함께 저장합니다.</p></div>
+<div class="card"><h3>PostgreSQL + pgvector</h3><p>티켓·이벤트·인계·평가를 보존합니다. pgvector로 승인된 SOP와 해결 사례의 관련 구절을 검색합니다.</p></div>
+<div class="card"><h3>AI Agent &amp; 컴패니언 AI</h3><p>Gemini Function Calling과 서비스 Skill로 출처를 검증하고, 행동 감지로 키로가 능동 개입합니다.</p></div>
+<div class="card"><h3>MCP · Discord Bot · Playwright</h3><p>stdio/Unix 소켓 MCP로 Smoke와 QA 회귀를 실행하고, Discord 승인 복구와 요약 알림을 제공합니다.</p></div>
+</div>
 </div>
 </section>
 
